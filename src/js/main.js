@@ -86,7 +86,7 @@
   }
 
   // ================== INSTANCIAR SUBVISTAS ==================
-  const introSplash = App.createIntroSplash ? App.createIntroSplash() : { setDataReady() {}, replay() {} };
+  const introSplash = App.createIntroSplash ? App.createIntroSplash() : { start() {}, setDataReady() {}, replay() {} };
   const btnReplayIntro = $('btn-replay-intro');
   if (btnReplayIntro) btnReplayIntro.onclick = () => introSplash.replay();
 
@@ -973,5 +973,16 @@
     introSplash.setDataReady();
   }
   $('btn-retry-fetch').onclick = tryAutoLoad;
-  tryAutoLoad();
+
+  // Bloqueo SHA-256: solo arranca el intro del Quipukamayoc y carga los datos al ingresar la contraseña
+  let appBooted = false;
+  const authGate = App.createAuthGate(() => {
+    if (!appBooted) {
+      appBooted = true;
+      if (introSplash.start) introSplash.start();
+      tryAutoLoad();
+    }
+  });
+  const btnLockApp = $('btn-lock-app');
+  if (btnLockApp && authGate) btnLockApp.onclick = () => authGate.lock();
 })();

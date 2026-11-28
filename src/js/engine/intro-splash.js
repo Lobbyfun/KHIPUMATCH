@@ -270,10 +270,8 @@
       }
     });
 
-    // Arrancar automáticamente al abrir KHIPUMATCH
-    start();
-
     return {
+      start,
       setDataReady() { dataReady = true; },
       replay() {
         dataReady = true;

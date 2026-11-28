@@ -9,10 +9,28 @@
   <link rel="preload" as="image" href="assets/img/quipukamayoc-runner.png">
   <link rel="stylesheet" href="src/css/styles.css">
 </head>
-<body class="km-intro-lock">
+<body class="km-locked">
+
+<!-- Puerta de acceso KHIPUMATCH (verificación SHA-256 · solo contraseña) -->
+<div id="km-auth-gate" class="km-auth-gate" role="dialog" aria-modal="true" aria-label="Acceso KHIPUMATCH">
+  <div class="km-auth-card">
+    <img src="assets/img/khipumatch-emblem.png" alt="KHIPUMATCH" class="km-auth-logo" width="96" height="96">
+    <h1 class="km-auth-title">KHIPUMATCH</h1>
+    <p class="km-auth-sub">Acceso restringido · Ingresa la contraseña para continuar</p>
+    <form id="km-auth-form" class="km-auth-form" autocomplete="off">
+      <div class="km-auth-input-wrap">
+        <input type="password" id="km-auth-pass" placeholder="Contraseña de acceso" required autocomplete="current-password">
+        <button type="button" id="km-auth-toggle" class="km-auth-eye">Mostrar</button>
+      </div>
+      <div id="km-auth-err" class="km-auth-err" role="alert"></div>
+      <button type="submit" class="primary km-auth-submit">Ingresar a KHIPUMATCH</button>
+    </form>
+    <span class="km-auth-foot">Verificación criptográfica SHA-256</span>
+  </div>
+</div>
 
 <!-- Pantalla de carga inicial KHIPUMATCH: Quipukamayoc corriendo con su khipu -->
-<div id="km-intro" class="km-intro" role="dialog" aria-label="Cargando KHIPUMATCH">
+<div id="km-intro" class="km-intro hidden" role="dialog" aria-label="Cargando KHIPUMATCH">
   <canvas id="km-intro-canvas" class="km-intro-canvas"></canvas>
 
   <div class="km-intro-content">
@@ -51,6 +69,7 @@
   </div>
   <div class="header-actions">
     <input type="file" id="file-input" accept=".csv,.scv,.svc,.tsv,.txt" class="hidden">
+    <button id="btn-lock-app" title="Bloquear pantalla y pedir contraseña nuevamente">🔒 Bloquear</button>
     <button id="btn-replay-intro" title="Reproducir animación inicial del Quipukamayoc">↻ Intro</button>
     <button id="btn-load-huanuco" title="Cargar el modelo etnohistórico de Huánuco (28 cuerdas, con subsidiarias 3.1 y 4.1)">Modelo Huánuco (QU10001)</button>
     <button id="btn-load-corpus" title="Cargar el corpus completo del Hackatón (582 quipus, 37,526 cuerdas)">Corpus 582 Quipus</button>
@@ -309,6 +328,7 @@
 
 <div id="toast" class="toast hidden"></div>
 
+<script defer src="src/js/core/auth-gate.js"></script>
 <script defer src="src/js/engine/intro-splash.js"></script>
 <script defer src="src/js/core/colors.js"></script>
 <script defer src="src/js/core/csv-parser.js"></script>
