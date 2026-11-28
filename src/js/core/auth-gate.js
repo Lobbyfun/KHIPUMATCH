@@ -1,13 +1,18 @@
 // Puerta de acceso protegida con verificación SHA-256 (Web Crypto + respaldo puro JS)
-// Nunca almacena la contraseña en texto plano; solo compara contra su digest SHA-256.
+// Seguridad estricta en memoria RAM:
+// - Nunca guarda la contraseña ni el token en localStorage ni sessionStorage.
+// - Al cerrar la pestaña, cerrar el navegador, restaurar pestaña (Ctrl+Shift+T), volver desde bfcache
+//   o recargar la página, siempre exige ingresar nuevamente la contraseña.
 (() => {
   const App = (window.QuipuApp = window.QuipuApp || {});
 
-  // Hash SHA-256 de la contraseña de acceso (para cambiarla, reemplaza este hash de 64 hex)
+  // Hash SHA-256 de la contraseña de acceso (nunca se guarda en texto plano)
   const EXPECTED_SHA256 = 'fcede2b5dc19453a9cfbac59a40edcc92fd40177184ae2296326527d74e56a1f';
-  const SESSION_KEY = 'khipumatch_auth_sha256';
+  const LEGACY_KEY = 'khipumatch_auth_sha256';
+  const MAX_ATTEMPTS = 5;
+  const LOCKOUT_MS = 15000;
 
-  // Implementación pura de SHA-256 como respaldo cuando crypto.subtle no existe (p. ej. HTTP LAN o file://)
+  // Respaldo puro de SHA-256 cuando crypto.subtle no está disponible (p. ej. HTTP LAN o file://)
   function sha256Fallback(str) {
     const bytes = new TextEncoder().encode(str);
     const k = new Uint32Array([
@@ -80,45 +85,85 @@
       return { lock() {} };
     }
 
+    // Limpiar cualquier rastro previo en almacenamiento para forzar re-autenticación al abrir
+    try { sessionStorage.removeItem(LEGACY_KEY); } catch {}
+    try { localStorage.removeItem(LEGACY_KEY); } catch {}
+
     const form = document.getElementById('km-auth-form');
     const input = document.getElementById('km-auth-pass');
     const errEl = document.getElementById('km-auth-err');
     const toggleBtn = document.getElementById('km-auth-toggle');
+    const submitBtn = form ? form.querySelector('button[type="submit"]') : null;
     const card = gate.querySelector('.km-auth-card');
+
+    // Estado estrictamente volátil en memoria RAM (muere al cerrar o recargar la página)
     let unlocked = false;
+    let failedAttempts = 0;
+    let lockedUntil = 0;
+    let countdownTimer = 0;
+
+    function clearField() {
+      if (!input) return;
+      input.value = '';
+      input.type = 'password';
+      if (toggleBtn) toggleBtn.textContent = 'Mostrar';
+    }
 
     function revealApp() {
       if (unlocked) return;
       unlocked = true;
+      failedAttempts = 0;
+      clearField();
+      errEl.textContent = '';
       gate.classList.add('km-auth-exit');
       document.body.classList.remove('km-locked');
       setTimeout(() => gate.classList.add('hidden'), 420);
       if (onUnlocked) onUnlocked();
     }
 
-    function lock() {
-      try { sessionStorage.removeItem(SESSION_KEY); } catch {}
+    function lock(reason) {
       unlocked = false;
-      input.value = '';
-      errEl.textContent = '';
+      clearField();
+      errEl.textContent = reason || '';
       gate.classList.remove('hidden', 'km-auth-exit');
       document.body.classList.add('km-locked');
-      setTimeout(() => input.focus(), 60);
+      try { sessionStorage.removeItem(LEGACY_KEY); } catch {}
+      setTimeout(() => input && input.focus(), 60);
     }
 
-    // Si ya se desbloqueó en esta pestaña, abrir directo
-    try {
-      if (sessionStorage.getItem(SESSION_KEY) === EXPECTED_SHA256) {
-        gate.classList.add('hidden');
-        document.body.classList.remove('km-locked');
-        unlocked = true;
-        if (onUnlocked) onUnlocked();
-      } else {
-        setTimeout(() => input && input.focus(), 80);
-      }
-    } catch {
-      setTimeout(() => input && input.focus(), 80);
+    function startLockoutCountdown() {
+      clearInterval(countdownTimer);
+      if (submitBtn) submitBtn.disabled = true;
+      const tick = () => {
+        const rem = Math.ceil((lockedUntil - Date.now()) / 1000);
+        if (rem <= 0) {
+          clearInterval(countdownTimer);
+          lockedUntil = 0;
+          failedAttempts = 0;
+          if (submitBtn) submitBtn.disabled = false;
+          errEl.textContent = '';
+          if (input) input.focus();
+          return;
+        }
+        errEl.textContent = `Demasiados intentos fallidos. Espera ${rem} s para reintentar.`;
+      };
+      tick();
+      countdownTimer = setInterval(tick, 500);
     }
+
+    // Bloquear automáticamente al cerrar/salir de la página o si el navegador restaura desde caché (bfcache)
+    window.addEventListener('pagehide', () => lock());
+    window.addEventListener('beforeunload', () => {
+      unlocked = false;
+      clearField();
+      try { sessionStorage.removeItem(LEGACY_KEY); } catch {}
+    });
+    window.addEventListener('pageshow', e => {
+      if (e.persisted || !unlocked) lock();
+    });
+
+    // Arrancar siempre bloqueado
+    lock();
 
     if (toggleBtn && input) {
       toggleBtn.addEventListener('click', () => {
@@ -132,20 +177,29 @@
     if (form) {
       form.addEventListener('submit', async e => {
         e.preventDefault();
+        if (lockedUntil > Date.now()) return;
+
         const pwd = input.value;
-        if (!pwd) {
+        if (!pwd || !pwd.trim()) {
           errEl.textContent = 'Ingresa la contraseña de acceso.';
           input.focus();
           return;
         }
+
         const digest = await sha256Hex(pwd);
         if (digest === EXPECTED_SHA256) {
-          errEl.textContent = '';
-          try { sessionStorage.setItem(SESSION_KEY, digest); } catch {}
           revealApp();
         } else {
-          errEl.textContent = 'Contraseña incorrecta. Intenta nuevamente.';
-          input.select();
+          failedAttempts++;
+          if (failedAttempts >= MAX_ATTEMPTS) {
+            lockedUntil = Date.now() + LOCKOUT_MS;
+            clearField();
+            startLockoutCountdown();
+          } else {
+            const left = MAX_ATTEMPTS - failedAttempts;
+            errEl.textContent = `Contraseña incorrecta (${left} ${left === 1 ? 'intento restante' : 'intentos restantes'}).`;
+            input.select();
+          }
           if (card) {
             card.classList.remove('km-shake');
             void card.offsetWidth;
