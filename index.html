@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>KHIPUMATCH — Inteligencia Estructural del Quipu · Hackatón 2026</title>
+  <link rel="icon" type="image/png" href="assets/img/khipumatch-emblem.png">
+  <link rel="preload" as="image" href="assets/img/khipumatch-emblem.png">
+  <link rel="preload" as="image" href="assets/img/quipukamayoc-runner.png">
+  <link rel="stylesheet" href="src/css/styles.css">
+</head>
+<body class="km-intro-lock">
+
+<!-- Pantalla de carga inicial KHIPUMATCH: Quipukamayoc corriendo con su khipu -->
+<div id="km-intro" class="km-intro" role="dialog" aria-label="Cargando KHIPUMATCH">
+  <canvas id="km-intro-canvas" class="km-intro-canvas"></canvas>
+
+  <div class="km-intro-content">
+    <div class="km-brand-hero">
+      <div class="km-emblem-halo">
+        <img src="assets/img/khipumatch-emblem.png" alt="Emblema oficial KHIPUMATCH" class="km-emblem-img" width="512" height="512" decoding="async" fetchpriority="high">
+      </div>
+      <h1 class="km-logo-title">KHIPUMATCH</h1>
+      <p class="km-logo-sub">La matemática de los khipukamayuq, viva y verificable en los datos</p>
+    </div>
+
+    <div class="km-runner-stage" aria-hidden="true">
+      <div id="km-runner-wrap" class="km-runner-wrap">
+        <img src="assets/img/quipukamayoc-runner.png" alt="Quipukamayoc corriendo con khipu" class="km-runner-img" width="640" height="478" decoding="async" fetchpriority="high">
+        <div class="km-runner-shadow"></div>
+      </div>
+      <div class="km-track-rail">
+        <div id="km-progress-fill" class="km-progress-fill"></div>
+      </div>
+      <div class="km-progress-meta">
+        <span id="km-progress-status">Despertando al Quipukamayoc en el Qhapaq Ñan…</span>
+        <strong id="km-progress-pct">0%</strong>
+      </div>
+    </div>
+
+    <button id="km-skip-intro" class="km-skip-btn" type="button">Saltar intro →</button>
+  </div>
+</div>
+
+<header>
+  <div class="brand">
+    <img src="assets/img/khipumatch-emblem.png" alt="KHIPUMATCH" class="brand-logo" width="34" height="34" decoding="async">
+    <h1>KHIPUMATCH</h1>
+    <span id="file-badge" class="badge">Sin archivo cargado</span>
+    <span id="sep-badge" class="badge hidden"></span>
+  </div>
+  <div class="header-actions">
+    <input type="file" id="file-input" accept=".csv,.scv,.svc,.tsv,.txt" class="hidden">
+    <button id="btn-replay-intro" title="Reproducir animación inicial del Quipukamayoc">↻ Intro</button>
+    <button id="btn-load-huanuco" title="Cargar el modelo etnohistórico de Huánuco (28 cuerdas, con subsidiarias 3.1 y 4.1)">Modelo Huánuco (QU10001)</button>
+    <button id="btn-load-corpus" title="Cargar el corpus completo del Hackatón (582 quipus, 37,526 cuerdas)">Corpus 582 Quipus</button>
+    <button id="btn-open" class="primary">Abrir .csv / .svc</button>
+    <button id="btn-rainbow" class="active" title="Activar o desactivar colores por columna estilo Rainbow CSV">Rainbow CSV</button>
+    <button id="btn-export" disabled title="Exportar las filas filtradas a un nuevo CSV">Exportar CSV</button>
+    <button id="btn-theme" title="Cambiar entre tema claro y oscuro">Tema oscuro</button>
+  </div>
+</header>
+
+<main>
+  <!-- Zona de carga / drag & drop -->
+  <section id="dropzone" class="dropzone">
+    <h2>Carga tu archivo <code>.csv</code> o <code>.scv</code></h2>
+    <p>Arrastra y suelta <strong>data/huanuco-QU10001.csv</strong>, <strong>data/quipus_hackathon.csv</strong> o cualquier archivo <code>.csv</code> / <code>.scv</code> aquí.</p>
+    <p id="autoload-note" style="font-size:12px;"></p>
+    <div class="dropzone-actions">
+      <button id="btn-open-hero" class="primary">Seleccionar archivo .csv / .scv</button>
+      <button id="btn-retry-fetch" class="hidden">Reintentar autocarga</button>
+    </div>
+  </section>
+
+  <!-- Espacio de trabajo principal -->
+  <div id="workspace" class="workspace-stack hidden">
+    <!-- Buscador por código (QU, KH, alias, cuerda_uid, cord_id_fuente o número de cuerda) -->
+    <section class="panel khipu-only">
+      <form id="code-search-form" class="code-search-row" autocomplete="off">
+        <label for="code-search-input">Buscar por código</label>
+        <input type="text" id="code-search-input" list="code-datalist" placeholder="QU0001, KH0002, AS001, as1_as9:cord:3059018 ...">
+        <datalist id="code-datalist"></datalist>
+        <button type="submit" class="primary">Buscar</button>
+        <span class="code-search-hint">Atajo: tecla <kbd>/</kbd></span>
+        <span id="code-search-status" class="query-status"></span>
+      </form>
+    </section>
+
+    <!-- KPIs en tiempo real -->
+    <section class="kpis" id="kpis"></section>
+
+    <!-- Filtros globales -->
+    <section class="panel">
+      <div class="filters-grid">
+        <div class="field grow">
+          <label for="f-search">Búsqueda rápida (cualquier columna)</label>
+          <input type="text" id="f-search" placeholder="Ej: QU0001, W:KB, estatal, local, 3.1...">
+        </div>
+        <div class="field corpus-only">
+          <label for="f-qu">Unidad (codigo_qu)</label>
+          <input type="text" id="f-qu" list="qu-datalist" placeholder="Todos (582)">
+          <datalist id="qu-datalist"></datalist>
+        </div>
+        <div class="field huanuco-only">
+          <label for="f-tramo">Tramo comparado</label>
+          <select id="f-tramo"><option value="">Todos</option></select>
+        </div>
+        <div class="field khipu-only">
+          <label for="f-color">Color contiene</label>
+          <input type="text" id="f-color" list="color-datalist" placeholder="Ej: W, W:KB, AB, BL">
+          <datalist id="color-datalist"></datalist>
+        </div>
+        <div class="field corpus-only">
+          <label for="f-ec">estado_color</label>
+          <select id="f-ec"><option value="">Todos</option></select>
+        </div>
+        <div class="field corpus-only">
+          <label for="f-ev">estado_valor</label>
+          <select id="f-ev"><option value="">Todos</option></select>
+        </div>
+        <div class="field narrow khipu-only">
+          <label for="f-vmin">Valor mín.</label>
+          <input type="number" id="f-vmin" placeholder="0">
+        </div>
+        <div class="field narrow khipu-only">
+          <label for="f-vmax">Valor máx.</label>
+          <input type="number" id="f-vmax" placeholder="∞">
+        </div>
+        <div class="field corpus-only">
+          <label for="f-fuente">Fuente</label>
+          <select id="f-fuente"><option value="">Todas</option></select>
+        </div>
+        <button id="btn-reset" title="Restablecer todos los filtros">Limpiar</button>
+      </div>
+      <div class="check-row khipu-only">
+        <label class="check-label corpus-only"><input type="checkbox" id="f-complete"> Solo filas completas del reto (color + valor + posición &gt; 0)</label>
+        <label class="check-label corpus-only"><input type="checkbox" id="f-inc"> Solo con incidencias</label>
+        <label class="check-label"><input type="checkbox" id="f-multi"> Solo colores compuestos (<code>:</code>, <code>|</code>, <code>-</code>, <code>*</code>)</label>
+        <span style="margin-left:auto; font-size:11.5px; color:var(--muted);">Los campos vacíos se muestran como <em>NULL</em> (no equivalen a cero).</span>
+      </div>
+    </section>
+
+    <!-- Navegación de pestañas -->
+    <section class="tabs">
+      <div class="tab-group">
+        <button class="tab-btn active khipu-only" data-tab="quipu">Khipu Realista a Color</button>
+        <button class="tab-btn khipu-only" data-tab="match">Top 5 KhipuMatch</button>
+        <button class="tab-btn" data-tab="table">Tabla Rainbow CSV</button>
+        <button class="tab-btn" data-tab="stats">Estadísticas y Sumas</button>
+        <button class="tab-btn" data-tab="query">Consulta Rápida (RBQL)</button>
+      </div>
+      <div class="tab-group">
+        <button id="btn-cols-toggle" class="hidden">Columnas visibles</button>
+      </div>
+    </section>
+
+    <!-- Vista 1: Khipu Realista Interactivo a Color -->
+    <section id="view-quipu" class="panel">
+      <div class="khipu-toolbar">
+        <div class="khipu-controls-row">
+          <label for="quipu-select" style="font-weight:600;">Khipu:</label>
+          <select id="quipu-select" style="min-width:210px;"></select>
+          <button id="quipu-prev" class="corpus-only" title="Khipu anterior">←</button>
+          <button id="quipu-next" class="corpus-only" title="Siguiente khipu">→</button>
+          <select id="quipu-group-jump" style="min-width:170px;" title="Saltar al inicio de un grupo o tramo"></select>
+        </div>
+        <div class="khipu-controls-row">
+          <label class="check-label"><input type="checkbox" id="quipu-museum-toggle" checked> Vitrina Museo</label>
+          <label class="check-label"><input type="checkbox" id="quipu-xray-toggle"> Rayos X Matemático</label>
+          <label class="check-label"><input type="checkbox" id="quipu-physics-toggle" checked> Física</label>
+          <label class="check-label"><input type="checkbox" id="quipu-labels-toggle" checked> Etiquetas</label>
+          <label class="check-label"><input type="checkbox" id="quipu-bands-toggle" checked> Bandas</label>
+          <button id="quipu-compare-btn" class="corpus-only" title="Comparar lado a lado con el Modelo Etnohistórico de Huánuco (QU10001)">⇄ Comparar con Huánuco</button>
+          <button id="quipu-filter-btn">Ver en tabla</button>
+        </div>
+      </div>
+
+      <div class="khipu-subbar">
+        <span id="quipu-meta" style="font-family:var(--mono);"></span>
+        <div class="khipu-controls-row">
+          <label>Cuerdas/vista:
+            <select id="quipu-window-size" style="padding:3px 6px;">
+              <option value="12">12</option>
+              <option value="24">24</option>
+              <option value="32" selected>32</option>
+              <option value="48">48</option>
+            </select>
+          </label>
+          <button id="quipu-win-prev" style="padding:3px 8px;">← Tramo</button>
+          <span id="quipu-window-info" style="font-family:var(--mono);"></span>
+          <button id="quipu-win-next" style="padding:3px 8px;">Tramo →</button>
+        </div>
+      </div>
+
+      <div id="quipu-palette" class="quipu-palette"></div>
+
+      <!-- Panel de Comparación Lado a Lado con Modelo Huánuco (QU10001) -->
+      <div id="compare-huanuco-panel" class="compare-panel hidden">
+        <div class="compare-head">
+          <div>
+            <strong>Modelo Etnohistórico de Referencia · Huánuco (QU10001)</strong>
+            <span id="compare-metrics-pill" class="badge ok" style="margin-left:8px;">26 cuerdas principales · Bipartición 49.5% / 50.5% · Cierre 24.8%</span>
+          </div>
+          <button id="btn-close-compare" style="padding:3px 9px; font-size:12px;">Cerrar comparación ✕</button>
+        </div>
+        <div class="khipu-stage-wrap compare-stage">
+          <canvas id="compare-canvas" aria-label="Referencia interactiva Modelo Huánuco QU10001"></canvas>
+          <div id="compare-tooltip" class="cord-tooltip hidden"></div>
+        </div>
+      </div>
+
+      <div class="khipu-stage-wrap" style="margin-top:10px;">
+        <canvas id="khipu-canvas" aria-label="Visualización realista e interactiva del khipu a color"></canvas>
+        <div id="cord-tooltip" class="cord-tooltip hidden"></div>
+        <div class="conservation-bar" aria-label="Leyenda visual de conservación">
+          <span class="cons-chip ok"><i class="cons-dot solid"></i>Íntegra con valor</span>
+          <span class="cons-chip intact"><i class="cons-dot ring"></i>Íntegra sin nudos (0)</span>
+          <span class="cons-chip null"><i class="cons-dot broken"></i>Deterioro / NULL</span>
+          <span class="cons-chip miss"><i class="cons-dot hatch"></i>Sin registro color</span>
+        </div>
+      </div>
+
+      <div class="khipu-legend">
+        <div class="legend-box">
+          <strong>Suma decimal de nudos</strong>
+          Cada banda horizontal indica un orden decimal (<strong>1000s / 100s / 10s / 1s</strong>): arriba <em>nudos simples (S)</em>, abajo <em>nudo en ocho (E = 1)</em> o <em>espiral larga (L = 2..9)</em>. Ej: <code>150 = 1×100 + 5×10</code>.
+        </div>
+        <div class="legend-box">
+          <strong>Cuerdas primarias y subsidiarias</strong>
+          Las cuerdas principales cuelgan de la barra; las subsidiarias (ej. <code>3.1</code>, <code>4.1</code>) salen atadas desde el costado de su cuerda madre y se balancean junto con ella.
+        </div>
+        <div class="legend-box">
+          <strong>Colores y torsión (Ascher / OKR)</strong>
+          Liso = color único (<code>W</code>, <code>AB</code>, <code>KB</code>, <code>BL</code>, <code>GG</code>); trenzado alterno = bicolor (<code>W:KB</code>, <code>AB:W</code>); motas = jaspeado (<code>*</code>); bandas = por tramo (<code>|</code>, <code>-</code>).
+        </div>
+        <div class="legend-box">
+          <strong>Interacción</strong>
+          Pasa el cursor para mover cuerdas y leer el desglose exacto de la suma de nudos; arrastra para estirar; clic rápido abre el panel lateral completo.
+        </div>
+      </div>
+    </section>
+
+    <!-- Vista 2: Top 5 KhipuMatch (Auditoría + 45/45/10 + 1000 Monte Carlo) -->
+    <section id="view-match" class="hidden"></section>
+
+    <!-- Vista 3: Tabla Rainbow CSV -->
+    <section id="view-table" class="panel hidden">
+      <div id="col-bar" class="col-bar hidden"></div>
+      <div class="table-wrap">
+        <table id="data-table" class="rainbow">
+          <thead id="thead"></thead>
+          <tbody id="tbody"></tbody>
+        </table>
+      </div>
+      <div class="pager">
+        <span id="pager-info"></span>
+        <div class="pager-controls">
+          <label>Filas/pág:
+            <select id="page-size">
+              <option value="50">50</option>
+              <option value="100" selected>100</option>
+              <option value="250">250</option>
+              <option value="500">500</option>
+            </select>
+          </label>
+          <button id="pg-first">«</button>
+          <button id="pg-prev">Anterior</button>
+          <span id="pg-num" style="font-family:var(--mono); padding:0 6px;"></span>
+          <button id="pg-next">Siguiente</button>
+          <button id="pg-last">»</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Vista 3: Estadísticas y Sumas -->
+    <section id="view-stats" class="hidden">
+      <div class="stats-grid" id="stats-grid"></div>
+    </section>
+
+    <!-- Vista 4: Consulta Rápida -->
+    <section id="view-query" class="panel hidden">
+      <div class="query-box">
+        <label for="query-expr" style="font-weight:600;">Expresión de filtro sobre cada fila <code>r</code>:</label>
+        <input type="text" id="query-expr" class="query-input" placeholder="r.tramo_comparado === 'estatal' && Number(r.valor) >= 200">
+        <div class="query-presets" id="query-presets"></div>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <button id="btn-run-query" class="primary">Ejecutar consulta y ver en tabla</button>
+          <button id="btn-clear-query">Quitar consulta</button>
+          <span id="query-status" class="query-status"></span>
+        </div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<!-- Panel lateral (drawer) con detalle completo -->
+<div id="drawer-backdrop" class="drawer-backdrop hidden">
+  <aside class="drawer">
+    <div class="drawer-head">
+      <h3 id="drawer-title">Detalle de cuerda</h3>
+      <button id="drawer-close">Cerrar ✕</button>
+    </div>
+    <div id="drawer-summary" class="drawer-summary hidden"></div>
+    <div id="drawer-actions" style="display:flex; gap:8px; flex-wrap:wrap;"></div>
+    <div id="drawer-body" class="kv-list"></div>
+  </aside>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+
+<script defer src="src/js/engine/intro-splash.js"></script>
+<script defer src="src/js/core/colors.js"></script>
+<script defer src="src/js/core/csv-parser.js"></script>
+<script defer src="src/js/engine/khipu-physics.js"></script>
+<script defer src="src/js/engine/khipu-sprites.js"></script>
+<script defer src="src/js/engine/khipu-renderer.js"></script>
+<script defer src="src/js/engine/khipu-engine.js"></script>
+<script defer src="src/js/core/khipu-matcher.js"></script>
+<script defer src="src/js/views/drawer.js"></script>
+<script defer src="src/js/views/match-view.js"></script>
+<script defer src="src/js/views/table-view.js"></script>
+<script defer src="src/js/views/stats-view.js"></script>
+<script defer src="src/js/views/query-view.js"></script>
+<script defer src="src/js/main.js"></script>
+</body>
+</html>

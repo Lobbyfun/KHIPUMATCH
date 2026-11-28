@@ -1,0 +1,651 @@
+// Vista Top 5 KhipuMatch + Laboratorio Estadístico Interactivo de 1,000 Permutaciones Monte Carlo
+(() => {
+  const App = (window.QuipuApp = window.QuipuApp || {});
+  const esc = App.escHtml;
+
+  const INSIGHTS = {
+    QU0507: 'Líder indiscutible en AMBOS modelos (91.78% Lineal · 77.30% Exponencial/ANOVA): cierre dual de 2 cuerdas (46 + 50 = 96, 25.3% vs 25.77%), 6 grupos físicos (100%) y marcador bicolor W:GG.',
+    QU0269: '#1 en Fórmula Lineal (93.06%, p = 0.0010, z = +3.42σ): exactamente 6 grupos físicos con 3 bloques de 100 y cierre final de 112 (23.5%), más alternancia cromática al 92.4%.',
+    QU0064: 'Exactamente 4 subgrupos físicos, bipartición dual 52.1% / 47.9%, bloque local homogéneo en YB y marcadores compuestos Ascher (DB:YB, YB|DB).',
+    QU0300: 'Validado en AMBOS modelos (p < 0.025): 100% integridad (0 nulos), 5 grupos físicos, bipartición estatal 95.1% y peso del cierre final al 97.1% respecto a Huánuco.',
+    QU0147: 'Excelente arquitectura numérica lineal (96.66%): bipartición al 97.0% y cierre final al 96.4% con 9 códigos Ascher y cuerdas compuestas (p = 0.013).',
+    QU0557: 'Arquitectura tripartita cristalina (AB → MB → cierre AB) con correlación de perfil ordinal altísima (0.870) y cierre concentrado.',
+    QU0479: '100% integridad real (0 nulos), apertura dual de alto valor (347 y 332, análoga a 400 y 400 en Huánuco), 6 grupos físicos y cierre aislado de 250 (z = +3.05σ).',
+    QU0467: '100% integridad real (0 nulos), 6 códigos Ascher con bicolores (KB:W, AB:W, HB:W) y cuerdas marcadoras que totalizan sus subgrupos hasta el cierre de 316.',
+    QU0286: 'Exactamente 6 grupos físicos (100% en distribución morfológica), perfil ordinal acumulado 90.51% y 95.5% de integridad sin imputación.'
+  };
+
+  const MODE_META = {
+    consensus:   { label: 'Consenso Dual (Lineal + Exponencial/ANOVA)', desc: 'Combina 50% Fórmula Lineal (51.55% / 25.77% / G=6 / M=100) + 50% Exponencial/ANOVA η²' },
+    linear:      { label: 'Fórmula Lineal (51.55% · 25.77% · G=6 · M=100)', desc: 'Fórmula lineal exacta: Bipartición vs 51.55%, Cierre último grupo vs 25.77%, Grupos vs 6, Perfil acumulado M=100 y Alternancia R' },
+    exponential: { label: 'Fórmula Exponencial + ANOVA η² (Original)', desc: 'Modelo original KhipuMatch: decaimiento exponencial, ANOVA η² entre subgrupos y similitud coseno' }
+  };
+
+  // Dibuja el histograma HD de la distribución nula de 1,000 permutaciones Monte Carlo
+  function drawMonteCarloHistogram(canvas, item, shownCount) {
+    if (!canvas || !item || !item.mcScores) return;
+    const scores = item.mcScores;
+    const totalN = scores.length;
+    const n = Math.max(1, Math.min(totalN, shownCount || totalN));
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const W = canvas.clientWidth || 720;
+    const H = 250;
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    canvas.style.height = `${H}px`;
+
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const isDark = document.documentElement.dataset.theme === 'dark';
+    const bg = isDark ? '#15171b' : '#fbf9f4';
+    const ink = isDark ? '#ece9e2' : '#1b1714';
+    const muted = isDark ? '#9a9790' : '#6b6358';
+    const grid = isDark ? 'rgba(255,255,255,0.07)' : 'rgba(23,21,18,0.08)';
+
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    const padL = 46, padR = 24, padT = 32, padB = 38;
+    const plotW = W - padL - padR;
+    const plotH = H - padT - padB;
+
+    const minX = Math.max(0, Math.floor(Math.min(item.mcMin, item.score) / 5) * 5 - 5);
+    const maxX = Math.min(100, Math.ceil(Math.max(item.mcMax, item.score) / 5) * 5 + 5);
+    const spanX = Math.max(20, maxX - minX);
+    const toX = v => padL + ((v - minX) / spanX) * plotW;
+
+    const BINS = 28;
+    const counts = new Uint16Array(BINS);
+    let maxBin = 1;
+    let liveGe = 0;
+    for (let i = 0; i < n; i++) {
+      const sc = scores[i];
+      if (sc >= item.score) liveGe++;
+      const bi = Math.max(0, Math.min(BINS - 1, Math.floor(((sc - minX) / spanX) * BINS)));
+      counts[bi]++;
+      if (counts[bi] > maxBin) maxBin = counts[bi];
+    }
+
+    // Rejilla horizontal
+    ctx.strokeStyle = grid;
+    ctx.lineWidth = 1;
+    ctx.font = '600 10px ui-monospace, monospace';
+    ctx.fillStyle = muted;
+    ctx.textAlign = 'right';
+    for (let t = 0; t <= 4; t++) {
+      const y = padT + plotH * (1 - t / 4);
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(W - padR, y);
+      ctx.stroke();
+      ctx.fillText(String(Math.round((maxBin * t) / 4)), padL - 7, y + 3);
+    }
+
+    // Zona crítica de cola derecha (p < 0.05 -> encima de P95)
+    const xP95 = toX(item.mcP95);
+    ctx.fillStyle = isDark ? 'rgba(233, 196, 106, 0.07)' : 'rgba(176, 116, 25, 0.08)';
+    ctx.fillRect(xP95, padT, Math.max(0, W - padR - xP95), plotH);
+
+    // Barras del histograma de las 1,000 permutaciones aleatorias
+    const binW = plotW / BINS;
+    for (let b = 0; b < BINS; b++) {
+      const cnt = counts[b];
+      if (!cnt) continue;
+      const bx = padL + b * binW + 1;
+      const bh = (cnt / maxBin) * plotH;
+      const by = padT + plotH - bh;
+      const binCenter = minX + ((b + 0.5) / BINS) * spanX;
+      const inTail = binCenter >= item.score;
+      const aboveP95 = binCenter >= item.mcP95;
+
+      ctx.fillStyle = inTail
+        ? '#e07a5f'
+        : (aboveP95 ? 'rgba(233, 196, 106, 0.68)' : (isDark ? 'rgba(124, 196, 250, 0.48)' : 'rgba(61, 109, 153, 0.45)'));
+      ctx.beginPath();
+      ctx.roundRect(bx, by, Math.max(2, binW - 2), bh, [3, 3, 0, 0]);
+      ctx.fill();
+    }
+
+    // Eje X y etiquetas
+    ctx.strokeStyle = isDark ? 'rgba(255,255,255,0.22)' : 'rgba(23,21,18,0.25)';
+    ctx.beginPath();
+    ctx.moveTo(padL, padT + plotH);
+    ctx.lineTo(W - padR, padT + plotH);
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = muted;
+    for (let v = minX; v <= maxX; v += 10) {
+      const x = toX(v);
+      ctx.fillText(String(v), x, padT + plotH + 15);
+    }
+    ctx.fillText('Puntaje KhipuMatch (0 – 100) bajo 1,000 permutaciones aleatorias de cuerdas', padL + plotW * 0.5, H - 6);
+
+    // Línea de la Media del Azar (μ)
+    const xMean = toX(item.mcMean);
+    ctx.save();
+    ctx.setLineDash([4, 4]);
+    ctx.strokeStyle = isDark ? '#9ec5fe' : '#2a5ca8';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(xMean, padT);
+    ctx.lineTo(xMean, padT + plotH);
+    ctx.stroke();
+    ctx.fillStyle = isDark ? '#9ec5fe' : '#2a5ca8';
+    ctx.font = '700 10px ui-monospace, monospace';
+    ctx.fillText(`Azar μ=${item.mcMean}`, xMean, padT - 6);
+
+    // Línea del Percentil 95 (α = 0.05)
+    ctx.strokeStyle = isDark ? '#e9c46a' : '#b07419';
+    ctx.beginPath();
+    ctx.moveTo(xP95, padT + 14);
+    ctx.lineTo(xP95, padT + plotH);
+    ctx.stroke();
+    ctx.fillStyle = isDark ? '#e9c46a' : '#b07419';
+    ctx.fillText(`P95=${item.mcP95}`, xP95, padT + 10);
+    ctx.restore();
+
+    // Haz vertical brillante del PUNTAJE OBSERVADO REAL
+    const xObs = toX(item.score);
+    const obsColor = item.significant ? '#2d9d6a' : '#c97033';
+    ctx.save();
+    ctx.strokeStyle = obsColor;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(xObs, padT - 4);
+    ctx.lineTo(xObs, padT + plotH);
+    ctx.stroke();
+
+    // Etiqueta del puntaje real observado
+    const lbl = `REAL ${item.score} (${item.zScore >= 0 ? '+' : ''}${item.zScore}σ)`;
+    ctx.font = '800 11px ui-monospace, monospace';
+    const tw = ctx.measureText(lbl).width + 14;
+    const bx = Math.min(W - padR - tw, Math.max(padL, xObs - tw * 0.5));
+    ctx.fillStyle = obsColor;
+    ctx.beginPath();
+    ctx.roundRect(bx, 4, tw, 20, 6);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.fillText(lbl, bx + tw * 0.5, 18);
+    ctx.restore();
+
+    return { n, liveGe };
+  }
+
+  function exportMonteCarloCSV(report) {
+    const headers = [
+      'rank', 'codigo_qu', 'codigo_kh', 'alias', 'n_cuerdas', 'integridad_pct',
+      'subgrupos', 'puntaje_total', 'arq_numerica_45', 'est_fisica_45', 'patron_ascher_10',
+      'biparticion_dual_pct', 'peso_cierre_pct', 'mc_permutaciones', 'mc_media',
+      'mc_sd', 'mc_p95', 'mc_superaron_al_real', 'z_score', 'p_value', 'significativo_p05'
+    ];
+    const lines = [headers.join(',')];
+    report.all.forEach((it, idx) => {
+      lines.push([
+        idx + 1, it.qu, it.kh, `"${String(it.alias || '').replace(/"/g, '""')}"`,
+        it.n, it.integrity, it.nGroups, it.score, it.num, it.phys, it.col,
+        it.dualRatio, it.pClose, report.permutations, it.mcMean,
+        it.mcSd, it.mcP95, it.geCount, it.zScore, it.pValue, it.significant ? 'SI' : 'NO'
+      ].join(','));
+    });
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'khipumatch_auditoria_1000_montecarlo.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  const BAND_PRESETS = [
+    { id: '0-50',   label: '0–50 cuerdas',          minCords: 0,  maxCords: 50 },
+    { id: '0-100',  label: '0–100 cuerdas',         minCords: 0,  maxCords: 100 },
+    { id: '0-150',  label: '0–150 cuerdas',         minCords: 0,  maxCords: 150 },
+    { id: '0-200',  label: '0–200 cuerdas',         minCords: 0,  maxCords: 200 },
+    { id: '0-300',  label: '0–300 cuerdas',         minCords: 0,  maxCords: 300 },
+    { id: '0-600',  label: '0–600 cuerdas',         minCords: 0,  maxCords: 600 },
+    { id: 'all',    label: 'Todos (hasta 1,650)',   minCords: 0,  maxCords: 2000 },
+    { id: '10-85',  label: '10–85 (174 oficial)',   minCords: 10, maxCords: 85 }
+  ];
+
+  function createMatchView(container, callbacks) {
+    let cachedReport = null;
+    let activeMode = 'consensus'; // 'consensus' | 'linear' | 'exponential'
+    let activeBandId = '10-85';   // '0-50' | '0-100' | ... | '0-600' | 'all' | '10-85'
+    let tableLimit = 50;          // 15 | 50 | 100 | 999
+    let showAllAuditable = false;
+    let selectedMcQu = null;
+    let mcAnimId = 0;
+
+    function getBand() {
+      return BAND_PRESETS.find(b => b.id === activeBandId) || BAND_PRESETS[BAND_PRESETS.length - 1];
+    }
+
+    function invalidate() {
+      cancelAnimationFrame(mcAnimId);
+      cachedReport = null;
+      selectedMcQu = null;
+    }
+
+    function render(state) {
+      cancelAnimationFrame(mcAnimId);
+
+      if (state.schema !== 'corpus') {
+        container.innerHTML = `
+          <div class="panel" style="text-align:center; padding:32px;">
+            <h3 style="margin-top:0;">KhipuMatch requiere el Corpus de 582 Quipus</h3>
+            <p style="color:var(--muted); max-width:560px; margin:8px auto 16px;">
+              Carga <strong>Corpus 582 Quipus</strong> desde la barra superior para auditar los quipus válidos contra el Modelo Etnohistórico de Huánuco (QU10001) y ejecutar las 1,000 permutaciones Monte Carlo.
+            </p>
+            <button id="btn-match-load-corpus" class="primary">Cargar Corpus 582 Quipus</button>
+          </div>`;
+        const btn = container.querySelector('#btn-match-load-corpus');
+        if (btn && callbacks.onLoadCorpus) btn.onclick = callbacks.onLoadCorpus;
+        return;
+      }
+
+      const band = getBand();
+      const cacheKey = `${activeMode}|${band.id}`;
+      if (!cachedReport || cachedReport._cacheKey !== cacheKey) {
+        cachedReport = App.khipuMatcher.runKhipuMatch(state, {
+          permutations: 1000,
+          seed: 20261127,
+          mode: activeMode,
+          minCords: band.minCords,
+          maxCords: band.maxCords
+        });
+        cachedReport._cacheKey = cacheKey;
+      }
+
+      const r = cachedReport;
+      const mInfo = MODE_META[activeMode] || MODE_META.consensus;
+      if (!selectedMcQu || !r.all.some(x => x.qu === selectedMcQu)) {
+        selectedMcQu = r.top5[0]?.qu || r.all[0]?.qu || null;
+      }
+      const mcItem = r.all.find(x => x.qu === selectedMcQu) || r.top5[0] || r.all[0];
+      const baseList = showAllAuditable ? r.all : r.validated;
+      const list = baseList.slice(0, tableLimit);
+
+      container.innerHTML = `
+        <div class="match-hero panel">
+          <div class="match-hero-head">
+            <div>
+              <h2 style="margin:0; font-family:var(--serif); font-size:20px;">KhipuMatch · Top 5 Similitud Estructural con Huánuco (QU10001)</h2>
+              <p style="margin:4px 0 0; color:var(--muted); font-size:12.5px;">
+                <strong>${esc(mInfo.label)}:</strong> ${esc(mInfo.desc)}
+              </p>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+              <select id="sel-match-mode" title="Cambiar entre Fórmula Lineal, Exponencial/ANOVA o Consenso Dual">
+                <option value="consensus" ${activeMode === 'consensus' ? 'selected' : ''}>⚖ Consenso Dual (Ambos modelos)</option>
+                <option value="linear" ${activeMode === 'linear' ? 'selected' : ''}>📐 Fórmula Lineal (51.55% · 25.77% · G=6 · M=100)</option>
+                <option value="exponential" ${activeMode === 'exponential' ? 'selected' : ''}>📈 Fórmula Exponencial + ANOVA η² (Original)</option>
+              </select>
+              <button id="btn-rerun-mc" class="primary" title="Recalcular 1,000 permutaciones Monte Carlo en vivo">↻ Validar 1,000 MC</button>
+              <button id="btn-export-mc" title="Descargar reporte auditable completo con las 1,000 permutaciones">Exportar CSV</button>
+            </div>
+          </div>
+
+          <!-- Escaneo progresivo por bandas de cuerdas principales (0-50 -> 0-100 -> 0-150 ... -> 0-600 -> Todos) -->
+          <div class="band-stepper" role="group" aria-label="Bandas progresivas de cuerdas principales">
+            <span class="band-lbl">Banda de cuerdas principales:</span>
+            ${BAND_PRESETS.map(b => `
+              <button type="button" class="band-pill ${b.id === activeBandId ? 'active' : ''}" data-band="${esc(b.id)}">${esc(b.label)}</button>
+            `).join('')}
+          </div>
+
+          <div class="match-pipeline">
+            <div class="pipe-step">
+              <span class="pipe-num">${r.inBandCount} <small style="font-size:12px; font-weight:500; color:var(--muted);">/ ${r.totalQuipus}</small></span>
+              <span class="pipe-lbl">En banda ${esc(band.label)}</span>
+              <span class="pipe-sub">Nivel 1 · 600 inventario (18 sin nivel 1)</span>
+            </div>
+            <div class="pipe-arrow">→</div>
+            <div class="pipe-step highlight">
+              <span class="pipe-num">${r.auditableCount}</span>
+              <span class="pipe-lbl">Quipus auditables</span>
+              <span class="pipe-sub">≥85% integridad real · 0 imputación NULL</span>
+            </div>
+            <div class="pipe-arrow">→</div>
+            <div class="pipe-step">
+              <span class="pipe-num">${r.significantCount}</span>
+              <span class="pipe-lbl">Validados (p &lt; 0.05)</span>
+              <span class="pipe-sub">${r.permutations.toLocaleString('es-PE')} permutaciones Monte Carlo</span>
+            </div>
+            <div class="pipe-arrow">→</div>
+            <div class="pipe-step winner">
+              <span class="pipe-num">Top 5</span>
+              <span class="pipe-lbl">Candidatos finales</span>
+              <span class="pipe-sub">Estable en todas las bandas</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- LABORATORIO INTERACTIVO DE 1,000 PERMUTACIONES MONTE CARLO -->
+        <section id="mc-lab" class="panel mc-lab">
+          <div class="mc-lab-head">
+            <div>
+              <h3 style="margin:0; font-family:var(--serif); font-size:17px;">Prueba Estadística contra el Azar · 1,000 Permutaciones Monte Carlo</h3>
+              <p style="margin:3px 0 0; font-size:12px; color:var(--muted);">
+                Hipótesis nula (<em>H₀</em>): el puntaje de similitud se debe al azar. Barajamos <strong>1,000 veces</strong> el orden de las cuerdas de <strong>${esc(mcItem.qu)}</strong> manteniendo sus valores y colores reales.
+              </p>
+            </div>
+            <div class="mc-lab-controls">
+              <select id="mc-qu-select" title="Elegir quipu auditable para inspeccionar su distribución Monte Carlo">
+                ${r.all.map((x, idx) => `<option value="${esc(x.qu)}" ${x.qu === mcItem.qu ? 'selected' : ''}>#${idx + 1} ${esc(x.qu)} (${esc(x.alias || x.kh)}) · p=${x.pValue.toFixed(4)}</option>`).join('')}
+              </select>
+              <button id="btn-animate-mc" class="primary">▶ Simular 1,000 Permutaciones en Vivo</button>
+            </div>
+          </div>
+
+          <div class="mc-kpis">
+            <div class="mc-kpi">
+              <span>Puntaje Real Observado</span>
+              <strong style="color:var(--accent);">${mcItem.score.toFixed(2)} / 100</strong>
+            </div>
+            <div class="mc-kpi">
+              <span>Media del Azar (μ ± σ)</span>
+              <strong>${mcItem.mcMean.toFixed(2)} ± ${mcItem.mcSd.toFixed(2)}</strong>
+            </div>
+            <div class="mc-kpi">
+              <span>Umbral Crítico (P95)</span>
+              <strong>${mcItem.mcP95.toFixed(2)}</strong>
+            </div>
+            <div class="mc-kpi">
+              <span>Superaron al real</span>
+              <strong id="mc-live-ge">${mcItem.geCount} / 1,000</strong>
+            </div>
+            <div class="mc-kpi">
+              <span>Z-score / p-value</span>
+              <strong style="color:${mcItem.significant ? 'var(--ok)' : 'var(--warn)'};">${mcItem.zScore >= 0 ? '+' : ''}${mcItem.zScore.toFixed(2)}σ · p = ${mcItem.pValue.toFixed(4)}</strong>
+            </div>
+            <div class="mc-verdict ${mcItem.significant ? 'ok' : 'warn'}" id="mc-verdict-box">
+              ${mcItem.significant
+                ? '✓ H₀ RECHAZADA (p &lt; 0.05) · NO ES COINCIDENCIA'
+                : '⚠ NO SIGNIFICATIVO (p ≥ 0.05) · COMPATIBLE CON AZAR'}
+            </div>
+          </div>
+
+          <div class="mc-canvas-wrap">
+            <canvas id="mc-hist-canvas" aria-label="Histograma de 1,000 permutaciones Monte Carlo"></canvas>
+            <div class="mc-live-bar">
+              <span id="mc-live-status">Mostrando 1,000 / 1,000 permutaciones deterministas (semilla auditable 20261127)</span>
+              <span class="mc-legend-inline">
+                <i style="background:#3d6d99;"></i> Distribución del azar
+                <i style="background:#e9c46a;"></i> Cola superior (P95)
+                <i style="background:#e07a5f;"></i> ≥ Puntaje real
+                <i style="background:#2d9d6a;"></i> Puntaje arqueológico real
+              </span>
+            </div>
+          </div>
+        </section>
+
+        <div class="top5-grid">
+          ${r.top5.map((item, idx) => {
+            const pNum = (item.num / 45) * 100;
+            const pPhys = (item.phys / 45) * 100;
+            const pCol = (item.col / 10) * 100;
+            const insight = INSIGHTS[item.qu] || `Bipartición dual ${item.dualRatio}% / ${(100 - item.dualRatio).toFixed(1)}%, peso de cierre ${item.pClose}% y ${item.nGroups} subgrupos físicos.`;
+            const cloudLeft = Math.max(0, Math.min(100, item.mcMean - 2 * item.mcSd));
+            const cloudRight = Math.max(0, Math.min(100, item.mcMean + 2 * item.mcSd));
+            return `
+              <article class="match-card ${item.qu === mcItem.qu ? 'selected-mc' : ''}">
+                <div class="match-card-head">
+                  <div class="match-rank">#${idx + 1}</div>
+                  <div class="match-id">
+                    <strong>${esc(item.qu)}</strong>
+                    <span>${esc(item.kh)} · ${esc(item.alias || '—')}</span>
+                  </div>
+                  <div class="match-score-box">
+                    <div class="match-score">${item.score.toFixed(1)}<small>/100</small></div>
+                    <div class="match-mc-badge" title="Solo ${item.geCount} de 1,000 permutaciones aleatorias igualaron su puntaje">
+                      p = ${item.pValue.toFixed(4)} · z = +${item.zScore.toFixed(2)}
+                    </div>
+                  </div>
+                </div>
+
+                <p class="match-insight">${esc(insight)}</p>
+
+                <div class="match-bars">
+                  <div class="mbar-row">
+                    <span>Arquitectura Numérica (45%)</span>
+                    <div class="mbar-track"><div class="mbar-fill num" style="width:${pNum.toFixed(1)}%"></div></div>
+                    <strong>${item.num.toFixed(1)}</strong>
+                  </div>
+                  <div class="mbar-row">
+                    <span>Estructura Física (45%)</span>
+                    <div class="mbar-track"><div class="mbar-fill phys" style="width:${pPhys.toFixed(1)}%"></div></div>
+                    <strong>${item.phys.toFixed(1)}</strong>
+                  </div>
+                  <div class="mbar-row">
+                    <span>Patrón Cromático Ascher (10%)</span>
+                    <div class="mbar-track"><div class="mbar-fill col" style="width:${pCol.toFixed(1)}%"></div></div>
+                    <strong>${item.col.toFixed(1)}</strong>
+                  </div>
+                </div>
+
+                <!-- Mini línea visual de Monte Carlo: nube del azar (μ ± 2σ) vs puntaje real -->
+                <div class="mc-mini-strip" title="Nube del azar Monte Carlo (μ=${item.mcMean} ± 2σ) vs Puntaje real ${item.score}">
+                  <div class="mc-mini-labels">
+                    <span>Azar MC: ${item.mcMean} (P95: ${item.mcP95})</span>
+                    <strong>${item.geCount}/1,000 ≥ real</strong>
+                  </div>
+                  <div class="mc-mini-rail">
+                    <div class="mc-mini-cloud" style="left:${cloudLeft.toFixed(1)}%; width:${Math.max(4, cloudRight - cloudLeft).toFixed(1)}%;"></div>
+                    <div class="mc-mini-mean" style="left:${item.mcMean.toFixed(1)}%;"></div>
+                    <div class="mc-mini-obs" style="left:${Math.min(98, item.score).toFixed(1)}%;"></div>
+                  </div>
+                </div>
+
+                <div class="match-metrics">
+                  <span><strong>${item.n}</strong> cuerdas</span>
+                  <span><strong>${item.integrity}%</strong> integridad</span>
+                  <span><strong>${item.nGroups}</strong> subgrupos</span>
+                  <span>Bipartición: <strong>${item.dualRatio}%</strong></span>
+                  <span>Cierre: <strong>${item.pClose}%</strong></span>
+                </div>
+
+                <div class="match-actions">
+                  <button class="primary btn-open-khipu" data-qu="${esc(item.qu)}">Ver Khipu</button>
+                  <button class="btn-compare-khipu" data-qu="${esc(item.qu)}" title="Comparar lado a lado con Huánuco en Modo Rayos X">⇄ vs Huánuco</button>
+                  <button class="btn-show-mc" data-qu="${esc(item.qu)}" title="Ver histograma de 1,000 permutaciones Monte Carlo">📊 Monte Carlo</button>
+                </div>
+              </article>`;
+          }).join('')}
+        </div>
+
+        <div class="panel" style="margin-top:14px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+            <h3 style="margin:0; font-size:14.5px;">Tabla Comparativa Auditable (mostrando ${list.length} de ${baseList.length} · 1,000 Monte Carlo)</h3>
+            <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+              <label style="font-size:12px; color:var(--muted);">Mostrar:
+                <select id="sel-match-limit" style="padding:3px 7px; font-size:12px;">
+                  <option value="15" ${tableLimit === 15 ? 'selected' : ''}>Top 15</option>
+                  <option value="50" ${tableLimit === 50 ? 'selected' : ''}>Top 50</option>
+                  <option value="100" ${tableLimit === 100 ? 'selected' : ''}>Top 100</option>
+                  <option value="999" ${tableLimit === 999 ? 'selected' : ''}>Todos (${baseList.length})</option>
+                </select>
+              </label>
+              <label class="check-label">
+                <input type="checkbox" id="chk-match-all" ${showAllAuditable ? 'checked' : ''}>
+                Incluir no significativos (p ≥ 0.05)
+              </label>
+            </div>
+          </div>
+          <div class="table-wrap" style="max-height:380px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>QU</th>
+                  <th>KH / Alias</th>
+                  <th>Cuerdas</th>
+                  <th>Integridad</th>
+                  <th>Grupos</th>
+                  <th>Num. (45%)</th>
+                  <th>Fís. (45%)</th>
+                  <th>Ascher (10%)</th>
+                  <th>Puntaje</th>
+                  <th>Azar μ</th>
+                  <th>P95</th>
+                  <th>≥ Real</th>
+                  <th>z-score</th>
+                  <th>p-value</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${list.map((it, i) => `
+                  <tr class="${i < 5 && it.significant ? 'top5-row' : ''}">
+                    <td style="font-family:var(--mono); font-weight:700;">${i + 1}</td>
+                    <td style="font-family:var(--mono); font-weight:700;">${esc(it.qu)}</td>
+                    <td style="font-family:var(--mono);">${esc(it.kh)} <span style="color:var(--muted);">(${esc(it.alias || '—')})</span></td>
+                    <td style="font-family:var(--mono);">${it.n}</td>
+                    <td style="font-family:var(--mono);">${it.integrity}%</td>
+                    <td style="font-family:var(--mono);">${it.nGroups}</td>
+                    <td style="font-family:var(--mono);">${it.num.toFixed(2)}</td>
+                    <td style="font-family:var(--mono);">${it.phys.toFixed(2)}</td>
+                    <td style="font-family:var(--mono);">${it.col.toFixed(2)}</td>
+                    <td style="font-family:var(--mono); font-weight:700; color:var(--accent);">${it.score.toFixed(2)}</td>
+                    <td style="font-family:var(--mono); color:var(--muted);">${it.mcMean.toFixed(1)}</td>
+                    <td style="font-family:var(--mono); color:var(--muted);">${it.mcP95.toFixed(1)}</td>
+                    <td style="font-family:var(--mono);">${it.geCount}/1000</td>
+                    <td style="font-family:var(--mono);">${it.zScore >= 0 ? '+' : ''}${it.zScore.toFixed(2)}</td>
+                    <td style="font-family:var(--mono); font-weight:600; color:${it.significant ? 'var(--ok)' : 'var(--warn)'};">${it.pValue.toFixed(4)}</td>
+                    <td style="display:flex; gap:5px;">
+                      <button class="btn-show-mc" data-qu="${esc(it.qu)}" style="padding:3px 7px; font-size:11.5px;">📊 MC</button>
+                      <button class="btn-open-khipu" data-qu="${esc(it.qu)}" style="padding:3px 7px; font-size:11.5px;">Ver</button>
+                    </td>
+                  </tr>`).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+
+      // Dibujar histograma inicial completo (1,000 / 1,000)
+      const histCanvas = container.querySelector('#mc-hist-canvas');
+      const liveGeEl = container.querySelector('#mc-live-ge');
+      const liveStEl = container.querySelector('#mc-live-status');
+      drawMonteCarloHistogram(histCanvas, mcItem, 1000);
+
+      // Animación en vivo de 0 -> 1,000 permutaciones Monte Carlo frente al jurado
+      const runLiveAnimation = () => {
+        cancelAnimationFrame(mcAnimId);
+        let shown = 0;
+        const step = () => {
+          shown = Math.min(1000, shown + 25);
+          const info = drawMonteCarloHistogram(histCanvas, mcItem, shown);
+          if (liveGeEl && info) liveGeEl.textContent = `${info.liveGe} / ${shown.toLocaleString('es-PE')}`;
+          if (liveStEl) {
+            liveStEl.textContent = shown < 1000
+              ? `Barajando orden de las ${mcItem.n} cuerdas de ${mcItem.qu}… ${shown.toLocaleString('es-PE')} / 1,000 permutaciones`
+              : `Completado: 1,000 / 1,000 permutaciones · p = ${mcItem.pValue.toFixed(4)} · z = ${mcItem.zScore >= 0 ? '+' : ''}${mcItem.zScore.toFixed(2)}σ`;
+          }
+          if (shown < 1000) mcAnimId = requestAnimationFrame(step);
+        };
+        mcAnimId = requestAnimationFrame(step);
+      };
+
+      const btnAnim = container.querySelector('#btn-animate-mc');
+      if (btnAnim) btnAnim.onclick = runLiveAnimation;
+
+      const selMc = container.querySelector('#mc-qu-select');
+      if (selMc) {
+        selMc.onchange = () => {
+          selectedMcQu = selMc.value;
+          render(state);
+        };
+      }
+
+      container.querySelectorAll('.btn-show-mc').forEach(btn => {
+        btn.onclick = () => {
+          selectedMcQu = btn.dataset.qu;
+          render(state);
+          const lab = container.querySelector('#mc-lab');
+          if (lab) lab.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          setTimeout(() => {
+            const b = container.querySelector('#btn-animate-mc');
+            if (b) b.click();
+          }, 180);
+        };
+      });
+
+      container.querySelectorAll('.btn-open-khipu').forEach(btn => {
+        btn.onclick = () => callbacks.onViewQuipu(btn.dataset.qu, false);
+      });
+      container.querySelectorAll('.btn-compare-khipu').forEach(btn => {
+        btn.onclick = () => callbacks.onViewQuipu(btn.dataset.qu, true);
+      });
+      container.querySelectorAll('.btn-open-table').forEach(btn => {
+        btn.onclick = () => callbacks.onFilterQuipu(btn.dataset.qu);
+      });
+      const chkAll = container.querySelector('#chk-match-all');
+      if (chkAll) {
+        chkAll.onchange = () => {
+          showAllAuditable = chkAll.checked;
+          render(state);
+        };
+      }
+      const btnExportMc = container.querySelector('#btn-export-mc');
+      if (btnExportMc) {
+        btnExportMc.onclick = () => {
+          exportMonteCarloCSV(r);
+          if (callbacks.onToast) callbacks.onToast('Exportada auditoría completa de 174 quipus × 1,000 Monte Carlo.');
+        };
+      }
+      container.querySelectorAll('.band-pill').forEach(btn => {
+        btn.onclick = () => {
+          activeBandId = btn.dataset.band;
+          selectedMcQu = null;
+          cachedReport = null;
+          render(state);
+          const b = getBand();
+          if (callbacks.onToast) callbacks.onToast(`Banda activa: ${b.label} → ${cachedReport.auditableCount} quipus auditables.`);
+        };
+      });
+      const selLim = container.querySelector('#sel-match-limit');
+      if (selLim) {
+        selLim.onchange = () => {
+          tableLimit = Number(selLim.value);
+          render(state);
+        };
+      }
+      const selMode = container.querySelector('#sel-match-mode');
+      if (selMode) {
+        selMode.onchange = () => {
+          activeMode = selMode.value;
+          selectedMcQu = null;
+          cachedReport = null;
+          render(state);
+          if (callbacks.onToast) callbacks.onToast(`Modelo activo: ${MODE_META[activeMode].label}`);
+        };
+      }
+      const btnRerun = container.querySelector('#btn-rerun-mc');
+      if (btnRerun) {
+        btnRerun.onclick = () => {
+          const t0 = performance.now();
+          const b = getBand();
+          cachedReport = App.khipuMatcher.runKhipuMatch(state, {
+            permutations: 1000,
+            seed: 20261127,
+            mode: activeMode,
+            minCords: b.minCords,
+            maxCords: b.maxCords
+          });
+          cachedReport._cacheKey = `${activeMode}|${b.id}`;
+          const ms = Math.round(performance.now() - t0);
+          render(state);
+          if (callbacks.onToast) callbacks.onToast(`${cachedReport.auditableCount} quipus × 1,000 permutaciones (${b.label}) en ${ms} ms.`);
+        };
+      }
+    }
+
+    return { render, invalidate };
+  }
+
+  App.createMatchView = createMatchView;
+})();

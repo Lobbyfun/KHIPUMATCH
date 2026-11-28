@@ -1,0 +1,28 @@
+{
+  "files.associations": {
+    "*.csv": "csv",
+    "*.scv": "csv",
+    "*.svc": "csv"
+  },
+  "[csv]": {
+    "editor.wordWrap": "off",
+    "editor.renderWhitespace": "none",
+    "editor.guides.indentation": false,
+    "editor.quickSuggestions": {
+      "other": "off",
+      "comments": "off",
+      "strings": "off"
+    },
+    "editor.stickyScroll.enabled": false
+  },
+  "editor.largeFileOptimizations": false,
+  "rainbow_csv.enable_tooltip": true,
+  "rainbow_csv.enable_auto_csv_lint": true,
+  "rainbow_csv.enable_separator_autodetection": true,
+  "rainbow_csv.autodetect_separators": [
+    ",",
+    "TAB",
+    ";",
+    "|"
+  ]
+}

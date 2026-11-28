@@ -1,0 +1,10 @@
+# Sistema operativo y editores
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+
+# Dependencias opcionales / temporales
+node_modules/
+.env
+.env.*

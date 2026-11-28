@@ -1,0 +1,645 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Khipu Interactivo</title>
+<style>
+  :root { --paper: #ffffff; --ink: #111111; }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: Georgia, "Times New Roman", serif;
+  }
+  body {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 12px 16px;
+    overflow: hidden;
+  }
+  #khipu {
+    height: min(86vh, 740px);
+    max-width: 94vw;
+    aspect-ratio: 680 / 760;
+    display: block;
+    touch-action: pan-y;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .hint {
+    margin: 0;
+    font-size: 12px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    opacity: 0.45;
+  }
+</style>
+</head>
+<body>
+
+<canvas id="khipu" aria-label="Grabado interactivo de un khipu"></canvas>
+<p class="hint">Pasa el cursor por las cuerdas · haz clic y arrastra para estirarlas</p>
+
+<script>
+(() => {
+  // ================== CONFIGURACIÓN ==================
+  const W = 680, H = 760;
+  const INK = '#111111', PAPER = '#ffffff';
+  const SCALE_REF = W / 614; // factor de proporción respecto al viewBox original (614)
+
+  const CFG = {
+    damping: 3.4,                             // amortiguación exponencial (1/s)
+    restore: 4.4,                             // resorte hacia la pose original en reposo (1/s)
+    restoreDrag: 1.2,                         // resorte más suave al arrastrar (1/s)
+    dragGravity: 480 * SCALE_REF,             // gravedad aplicada mientras se arrastra
+    iterations: 12,                           // iteraciones de restricción en reposo
+    iterationsDrag: 18,                       // iteraciones al arrastrar (permite estiramiento elástico)
+    segLen: 26,                               // longitud aproximada por segmento Verlet
+    hoverRadius: 46 * SCALE_REF,              // radio de repulsión del cursor
+    hoverNeighborExtra: 10 * SCALE_REF,       // radio extra por cuerda vecina
+    hoverNeighbors: 2,                        // cuerdas vecinas afectadas a cada lado
+    hoverForce: 7.5 * SCALE_REF,              // empuje sobre la cuerda bajo el cursor
+    hoverForceNeighbor: 2.4 * SCALE_REF,      // empuje sobre vecinas
+    hoverVertical: 0.22,                      // empuje principalmente horizontal
+    grabRadius: 42 * SCALE_REF,               // radio de detección / agarre
+    minGrabBelowPin: 8 * SCALE_REF,           // tope superior respecto a la barra
+    restEpsilon: 0.45                         // umbral para considerar el khipu en reposo
+  };
+
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // 9 cuerdas según el grabado: anclaje x, largo, inclinación/curva natural y nudos
+  // knots: u = posición 0..1, t = número de vueltas (1 = nudo simple, 4-5 = nudo largo)
+  const DEFS = [
+    { x: 158, len: 330, lean: -18, bow: -6,  knots: [{ u: .22, t: 1 }, { u: .62, t: 1 }] },
+    { x: 205, len: 430, lean: -22, bow: -5,  knots: [{ u: .40, t: 1 }] },
+    { x: 253, len: 505, lean: -14, bow: -4,  knots: [{ u: .24, t: 1 }, { u: .56, t: 5 }] },
+    { x: 304, len: 465, lean: -12, bow: -3,  knots: [{ u: .14, t: 1 }, { u: .46, t: 1 }, { u: .72, t: 1 }] },
+    { x: 350, len: 395, lean: 0,   bow: -10, knots: [{ u: .34, t: 4 }, { u: .74, t: 1 }] },
+    { x: 407, len: 520, lean: 6,   bow: 8,   knots: [{ u: .45, t: 5 }, { u: .74, t: 1 }] },
+    { x: 460, len: 435, lean: 2,   bow: 5,   knots: [{ u: .25, t: 1 }, { u: .64, t: 1 }] },
+    { x: 499, len: 375, lean: 2,   bow: 3,   knots: [{ u: .50, t: 1 }] },
+    { x: 527, len: 455, lean: 26,  bow: 6,   knots: [{ u: .31, t: 4 }, { u: .68, t: 5 }] }
+  ];
+
+  // ================== CANVAS ==================
+  const canvas = document.getElementById('khipu');
+  const ctx = canvas.getContext('2d');
+  let scale = 1, dpr = 1;
+
+  function resize() {
+    const r = canvas.getBoundingClientRect();
+    dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    canvas.width = Math.round(r.width * dpr);
+    canvas.height = Math.round(r.height * dpr);
+    scale = r.width / W;
+    dirty = true;
+  }
+  window.addEventListener('resize', resize);
+
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  let seed = 13;
+  const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+
+  // ================== BARRA PRINCIPAL (estática) ==================
+  const BAR = { x0: 100, x1: 584, y: 76, n: 36, nodes: [] };
+  for (let i = 0; i < BAR.n; i++) {
+    const t = i / (BAR.n - 1);
+    const x = lerp(BAR.x0, BAR.x1, t);
+    // Curvatura suave tipo arco colgante, ligeramente más alta a la derecha como el grabado
+    const y = BAR.y + Math.sin(t * Math.PI) * 18 - t * 6 + (rand() - 0.5) * 1.4;
+    BAR.nodes.push({ x, y, w: 19 + (rand() - 0.5) * 3.2 });
+  }
+
+  function barSample(t) {
+    const f = clamp(t, 0, 1) * (BAR.n - 1);
+    const i = clamp(Math.floor(f), 0, BAR.n - 2);
+    const u = f - i;
+    const a = BAR.nodes[i], b = BAR.nodes[i + 1];
+    return {
+      x: lerp(a.x, b.x, u),
+      y: lerp(a.y, b.y, u),
+      ang: Math.atan2(b.y - a.y, b.x - a.x)
+    };
+  }
+
+  // Marcas de grabado (trazos de madera / textura fija)
+  const BAR_MARKS = Array.from({ length: 24 }, () => ({
+    t: 0.14 + rand() * 0.72,
+    len: 0.02 + rand() * 0.045,
+    off: -6 + rand() * 12,
+    tilt: (rand() - 0.5) * 4
+  }));
+
+  // ================== CUERDAS ==================
+  const cords = DEFS.map((d, ci) => {
+    const n = Math.max(12, Math.round(d.len / CFG.segLen) + 1);
+    const barT = (d.x - BAR.x0) / (BAR.x1 - BAR.x0);
+    const bp = barSample(barT);
+    const nodes = [];
+
+    for (let i = 0; i < n; i++) {
+      const u = i / (n - 1);
+      // Geometría orgánica en reposo (ligera inclinación y ondulación)
+      const wobble = Math.sin(u * Math.PI * 3.5 + ci * 1.7) * 2.2 * Math.sin(u * Math.PI);
+      const x = bp.x + d.lean * u + d.bow * Math.sin(u * Math.PI) + wobble;
+      const y = bp.y + 10 + d.len * u;
+      nodes.push({ x, y, ox: x, oy: y, rx: x, ry: y, j: (rand() - 0.5) * 1.3 });
+    }
+
+    // Longitud de reposo uniforme entre nodos consecutivos
+    let totalLen = 0;
+    for (let i = 0; i < n - 1; i++) {
+      totalLen += Math.hypot(nodes[i + 1].x - nodes[i].x, nodes[i + 1].y - nodes[i].y);
+    }
+    const rest = totalLen / (n - 1);
+
+    // Variaciones fijas para las hebras de la borla
+    const strands = Array.from({ length: 7 }, (_, s) => ({
+      r: s / 6 - 0.5 + (rand() - 0.5) * 0.08,
+      len: 36 + rand() * 18 + (d.len > 490 ? 8 : 0),
+      bend: (rand() - 0.5) * 8,
+      lw: 1.7 + rand() * 0.8
+    }));
+
+    return {
+      n, rest, barT, nodes,
+      knots: d.knots.map(k => ({ ...k, tilt: -0.24 + (rand() - 0.5) * 0.08 })),
+      strands,
+      tasselLag: 0
+    };
+  });
+
+  function sampleCord(c, u) {
+    const f = clamp(u, 0, 1) * (c.n - 1);
+    const i = clamp(Math.floor(f), 0, c.n - 2);
+    const t = f - i;
+    const a = c.nodes[i], b = c.nodes[i + 1];
+    const i0 = Math.max(0, i - 1), i1 = Math.min(c.n - 1, i + 2);
+    const A = c.nodes[i0], B = c.nodes[i1];
+    return {
+      x: lerp(a.x, b.x, t),
+      y: lerp(a.y, b.y, t),
+      angle: Math.atan2(B.y - A.y, B.x - A.x),
+      stretch: Math.hypot(B.x - A.x, B.y - A.y) / ((i1 - i0) * c.rest)
+    };
+  }
+
+  // ================== PUNTERO ==================
+  const mouse = { x: -1e4, y: -1e4, inside: false };
+  const grab = { cord: null, i: -1 };
+  let dirty = true;
+
+  function toLocal(e) {
+    const r = canvas.getBoundingClientRect();
+    return { x: (e.clientX - r.left) / scale, y: (e.clientY - r.top) / scale };
+  }
+
+  function nearestNode(x, y, maxD) {
+    let best = null, bd = maxD;
+    for (const c of cords) {
+      for (let i = 1; i < c.n; i++) {
+        const nd = c.nodes[i];
+        const d = Math.hypot(nd.x - x, nd.y - y);
+        if (d < bd) { bd = d; best = { cord: c, i }; }
+      }
+    }
+    return best;
+  }
+
+  canvas.addEventListener('pointermove', e => {
+    const p = toLocal(e);
+    mouse.x = p.x; mouse.y = p.y; mouse.inside = true;
+    dirty = true;
+    canvas.style.cursor = grab.cord
+      ? 'grabbing'
+      : (nearestNode(p.x, p.y, CFG.grabRadius) ? 'grab' : 'default');
+  });
+
+  canvas.addEventListener('pointerdown', e => {
+    const p = toLocal(e);
+    mouse.x = p.x; mouse.y = p.y; mouse.inside = true;
+    const hit = nearestNode(p.x, p.y, CFG.grabRadius);
+    if (hit) {
+      e.preventDefault();
+      grab.cord = hit.cord;
+      grab.i = hit.i;
+      dirty = true;
+      canvas.setPointerCapture(e.pointerId);
+      canvas.style.cursor = 'grabbing';
+      canvas.style.touchAction = 'none';
+    }
+  });
+
+  function release() {
+    if (!grab.cord) return;
+    grab.cord = null;
+    grab.i = -1;
+    dirty = true;
+    canvas.style.cursor = nearestNode(mouse.x, mouse.y, CFG.grabRadius) ? 'grab' : 'default';
+    canvas.style.touchAction = 'pan-y';
+  }
+  canvas.addEventListener('pointerup', release);
+  canvas.addEventListener('pointercancel', release);
+  canvas.addEventListener('pointerleave', () => {
+    if (!grab.cord) {
+      mouse.inside = false;
+      canvas.style.cursor = 'default';
+    }
+  });
+
+  // ================== FÍSICA (Verlet) ==================
+  function solveChain(nodes, rest, fixed, reverse) {
+    const last = nodes.length - 2;
+    for (let s = 0; s <= last; s++) {
+      const i = reverse ? last - s : s;
+      const a = nodes[i], b = nodes[i + 1];
+      const fa = fixed(a, i), fb = fixed(b, i + 1);
+      if (fa && fb) continue;
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const d = Math.hypot(dx, dy) || 1e-4;
+      const diff = (d - rest) / d;
+      const wa = fa ? 0 : (fb ? 1 : 0.5);
+      const wb = fb ? 0 : (fa ? 1 : 0.5);
+      a.x += dx * diff * wa; a.y += dy * diff * wa;
+      b.x -= dx * diff * wb; b.y -= dy * diff * wb;
+    }
+  }
+
+  function step(dt) {
+    const dragging = !!grab.cord;
+    const damp = Math.exp(-CFG.damping * dt);
+    const restoreF = 1 - Math.exp(-(dragging ? CFG.restoreDrag : CFG.restore) * dt);
+    const g = (dragging ? CFG.dragGravity : 0) * dt * dt;
+    const iters = dragging ? CFG.iterationsDrag : CFG.iterations;
+
+    // Cuerda activa: la arrastrada o la más cercana al cursor
+    let hoverIdx = -1;
+    if (dragging) {
+      hoverIdx = cords.indexOf(grab.cord);
+    } else if (mouse.inside) {
+      const h = nearestNode(mouse.x, mouse.y, CFG.grabRadius);
+      if (h) hoverIdx = cords.indexOf(h.cord);
+    }
+
+    let moving = dragging || hoverIdx >= 0;
+
+    cords.forEach((c, ci) => {
+      const nodes = c.nodes, top = nodes[0];
+      const grabbed = grab.cord === c ? nodes[grab.i] : null;
+      const off = ci - hoverIdx;
+      const affected = hoverIdx >= 0 && Math.abs(off) <= CFG.hoverNeighbors;
+      const R = CFG.hoverRadius + Math.abs(off) * CFG.hoverNeighborExtra;
+      const k = off === 0 ? CFG.hoverForce : CFG.hoverForceNeighbor;
+
+      for (let i = 1; i < c.n; i++) {
+        const n = nodes[i];
+        const vx = (n.x - n.ox) * damp;
+        const vy = (n.y - n.oy) * damp;
+        n.ox = n.x; n.oy = n.y;
+        n.x += vx;
+        n.y += vy + g;
+        // Resorte hacia la pose original
+        n.x += (n.rx - n.x) * restoreF;
+        n.y += (n.ry - n.y) * restoreF;
+
+        // Repulsión radial del cursor (predominantemente horizontal)
+        if (affected) {
+          const dx = n.x - mouse.x, dy = n.y - mouse.y;
+          const r = Math.hypot(dx, dy);
+          if (r < R && r > 1e-3) {
+            const f = (1 - r / R) ** 2 * k;
+            n.x += (dx / r) * f;
+            n.y += (dy / r) * f * CFG.hoverVertical;
+          }
+        }
+      }
+
+      // Restricciones de distancia (fija nodo 0 y nodo arrastrado)
+      const gx = mouse.x;
+      const gy = Math.max(mouse.y, top.y + CFG.minGrabBelowPin);
+      for (let it = 0; it < iters; it++) {
+        if (grabbed) { grabbed.x = gx; grabbed.y = gy; }
+        solveChain(nodes, c.rest, (n, i) => i === 0 || n === grabbed, it % 2);
+      }
+      if (grabbed) { grabbed.x = gx; grabbed.y = gy; }
+
+      // Inercia sutil de la borla
+      const e = nodes[c.n - 1];
+      c.tasselLag += (clamp(-(e.x - e.ox) * 0.06, -0.55, 0.55) - c.tasselLag) * 0.16;
+
+      // Comprobar si todos los nodos volvieron al reposo
+      let maxErr = 0;
+      for (let i = 1; i < c.n; i++) {
+        const n = nodes[i];
+        const err = Math.hypot(n.x - n.rx, n.y - n.ry) + Math.hypot(n.x - n.ox, n.y - n.oy);
+        if (err > maxErr) maxErr = err;
+      }
+      if (maxErr > CFG.restEpsilon) {
+        moving = true;
+      } else if (!dragging && hoverIdx < 0) {
+        // Asentar exactamente en la pose original
+        for (let i = 1; i < c.n; i++) {
+          const n = nodes[i];
+          n.x = n.ox = n.rx;
+          n.y = n.oy = n.ry;
+        }
+        c.tasselLag = 0;
+      }
+    });
+
+    return moving;
+  }
+
+  // ================== DIBUJO (estilo grabado / xilografía) ==================
+  function smooth(pts, sub) {
+    const out = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[i - 1] || pts[i];
+      const p1 = pts[i];
+      const p2 = pts[i + 1];
+      const p3 = pts[i + 2] || p2;
+      for (let s = 0; s < sub; s++) {
+        const t = s / sub, t2 = t * t, t3 = t2 * t;
+        out.push({
+          x: 0.5 * (2 * p1.x + (-p0.x + p2.x) * t + (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 + (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3),
+          y: 0.5 * (2 * p1.y + (-p0.y + p2.y) * t + (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 + (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3),
+          j: lerp(p1.j || 0, p2.j || 0, t)
+        });
+      }
+    }
+    const l = pts[pts.length - 1];
+    out.push({ x: l.x, y: l.y, j: l.j || 0 });
+    return out;
+  }
+
+  function offsets(pts, w, scallop) {
+    const L = [], R = [];
+    for (let k = 0; k < pts.length; k++) {
+      const a = pts[Math.max(0, k - 1)];
+      const b = pts[Math.min(pts.length - 1, k + 1)];
+      let tx = b.x - a.x, ty = b.y - a.y;
+      const m = Math.hypot(tx, ty) || 1;
+      tx /= m; ty /= m;
+      const half = (w + (pts[k].j || 0) * 1.1 + (scallop ? Math.sin(k * 1.55) * scallop : 0)) * 0.5;
+      L.push({ x: pts[k].x - ty * half, y: pts[k].y + tx * half });
+      R.push({ x: pts[k].x + ty * half, y: pts[k].y - tx * half });
+    }
+    return { L, R };
+  }
+
+  function outline(L, R) {
+    ctx.beginPath();
+    ctx.moveTo(L[0].x, L[0].y);
+    for (let k = 1; k < L.length; k++) ctx.lineTo(L[k].x, L[k].y);
+    for (let k = R.length - 1; k >= 0; k--) ctx.lineTo(R[k].x, R[k].y);
+    ctx.closePath();
+  }
+
+  function drawRope(pts) {
+    const { L, R } = offsets(pts, 10.2, 1.3);
+    outline(L, R);
+    ctx.fillStyle = PAPER;
+    ctx.fill();
+    ctx.lineWidth = 2.9;
+    ctx.stroke();
+
+    // Torsión de soga trenzada (trazos diagonales ligeramente curvos)
+    ctx.beginPath();
+    ctx.lineWidth = 2.0;
+    for (let k = 0; k < L.length - 2; k += 2) {
+      const mx = (L[k].x + R[k + 2].x) * 0.5 + (R[k].x - L[k].x) * 0.1;
+      const my = (L[k].y + R[k + 2].y) * 0.5 + (R[k].y - L[k].y) * 0.1;
+      ctx.moveTo(L[k].x, L[k].y);
+      ctx.quadraticCurveTo(mx, my, R[k + 2].x, R[k + 2].y);
+    }
+    ctx.stroke();
+  }
+
+  function drawKnot(k, s) {
+    // El nudo acompaña la rotación y cualquier estiramiento de la cuerda
+    const st = clamp(s.stretch, 0.85, 1.85);
+    ctx.save();
+    ctx.translate(s.x, s.y);
+    ctx.rotate(s.angle - Math.PI / 2);
+    ctx.scale(1 / Math.sqrt(st), st);
+    ctx.fillStyle = PAPER;
+
+    if (k.t === 1) {
+      // Nudo simple estilo grabado (dos lóbulos apretados)
+      ctx.lineWidth = 3.0;
+      ctx.beginPath();
+      ctx.ellipse(-0.5, 4, 13.5, 9.2, -0.14, 0, Math.PI * 2);
+      ctx.fill(); ctx.stroke();
+
+      ctx.beginPath();
+      ctx.ellipse(0.8, -5.5, 12.2, 7.2, -0.18, 0, Math.PI * 2);
+      ctx.fill(); ctx.stroke();
+
+      // Pliegue interior
+      ctx.lineWidth = 1.9;
+      ctx.beginPath();
+      ctx.moveTo(-8, 1);
+      ctx.quadraticCurveTo(0, 4.5, 9, -1);
+      ctx.stroke();
+    } else {
+      // Nudo largo: espiral apilada de 4-5 vueltas oblicuas
+      const gap = 10.2;
+      const total = (k.t - 1) * gap;
+      for (let j = 0; j < k.t; j++) {
+        const y = -total * 0.5 + j * gap;
+        const bulge = 1 - Math.abs(j / (k.t - 1) - 0.5) * 0.16;
+        ctx.lineWidth = 3.1;
+        ctx.beginPath();
+        ctx.ellipse(0, y, 18 * bulge, 8.2, k.tilt, 0, Math.PI * 2);
+        ctx.fill(); ctx.stroke();
+
+        // Pequeña línea de sombreado interno
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.ellipse(1, y + 2.2, 9 * bulge, 2.4, k.tilt, 0.1 * Math.PI, 0.9 * Math.PI);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawTassel(c) {
+    const e = c.nodes[c.n - 1], p = c.nodes[c.n - 3];
+    const base = Math.atan2(e.y - p.y, e.x - p.x) + c.tasselLag;
+    const dx = Math.cos(base), dy = Math.sin(base);
+    const nx = -dy, ny = dx;
+    const sx = e.x + dx * 5, sy = e.y + dy * 5;
+    const spread = 0.72;
+
+    // Hebras deshilachadas
+    for (const st of c.strands) {
+      const a = base + st.r * spread;
+      const ex = sx + Math.cos(a) * st.len;
+      const ey = sy + Math.sin(a) * st.len;
+      const mx = sx + dx * st.len * 0.55 + nx * (st.r * 10 + st.bend * 0.4);
+      const my = sy + dy * st.len * 0.55 + ny * (st.r * 10 + st.bend * 0.4);
+      ctx.lineWidth = st.lw;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.quadraticCurveTo(mx, my, ex, ey);
+      ctx.stroke();
+    }
+
+    // Nudo / cuenta de remate
+    ctx.lineWidth = 2.7;
+    ctx.beginPath();
+    ctx.ellipse(e.x, e.y, 5.8, 5.0, base - Math.PI / 2, 0, Math.PI * 2);
+    ctx.fillStyle = PAPER;
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  function drawCord(c) {
+    drawRope(smooth(c.nodes, 3));
+    for (const k of c.knots) drawKnot(k, sampleCord(c, k.u));
+    drawTassel(c);
+  }
+
+  function drawBar() {
+    const pts = smooth(BAR.nodes, 2);
+    const { L, R } = offsets(pts, 21, 0.8);
+    outline(L, R);
+    ctx.fillStyle = PAPER;
+    ctx.fill();
+    ctx.lineWidth = 3.4;
+    ctx.stroke();
+
+    // Trazos de textura de la soga/barra principal
+    ctx.lineWidth = 1.7;
+    ctx.beginPath();
+    for (const m of BAR_MARKS) {
+      const p1 = barSample(m.t);
+      const p2 = barSample(m.t + m.len);
+      ctx.moveTo(p1.x, p1.y + m.off);
+      ctx.lineTo(p2.x, p2.y + m.off + m.tilt);
+    }
+    ctx.stroke();
+
+    // Amarres gruesos en ambos extremos (como en el grabado)
+    const drawWraps = (tStart, dir) => {
+      for (let j = 0; j < 5; j++) {
+        const bp = barSample(tStart + dir * j * 0.022);
+        ctx.save();
+        ctx.translate(bp.x, bp.y);
+        ctx.rotate(bp.ang + dir * 0.34);
+        ctx.fillStyle = PAPER;
+        ctx.lineWidth = 3.0;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 5.8, 16.5, 0, 0, Math.PI * 2);
+        ctx.fill(); ctx.stroke();
+        ctx.restore();
+      }
+    };
+    drawWraps(0.055, 1);
+    drawWraps(0.945, -1);
+
+    // Extremos abiertos de la barra
+    const f = BAR.nodes[0], l = BAR.nodes[BAR.n - 1];
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    [[-6, 12], [-1, 16], [5, 10]].forEach(([o, len]) => {
+      ctx.moveTo(f.x, f.y + o); ctx.lineTo(f.x - len, f.y + o - 1);
+      ctx.moveTo(l.x, l.y + o); ctx.lineTo(l.x + len, l.y + o - 2);
+    });
+    ctx.stroke();
+  }
+
+  function drawLoop(c) {
+    const bp = barSample(c.barT);
+    ctx.save();
+    ctx.translate(bp.x, bp.y + 1);
+    ctx.rotate(bp.ang);
+    ctx.fillStyle = PAPER;
+    ctx.lineWidth = 2.9;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 6.2, 13.5, 0, 0, Math.PI * 2);
+    ctx.fill(); ctx.stroke();
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(-2.5, -8); ctx.lineTo(2.5, 8);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Pequeños trazos de grabado alrededor (igual que la lámina)
+  function drawEngravingMarks() {
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    [
+      [110, 146, 125, 144], [112, 157, 118, 156],
+      [146, 584, 154, 584], [148, 596, 159, 596], [145, 610, 164, 608],
+      [502, 610, 536, 604], [516, 612, 528, 610]
+    ].forEach(([x1, y1, x2, y2]) => {
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+    });
+    ctx.stroke();
+  }
+
+  function render() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = PAPER;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0);
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = INK;
+
+    drawEngravingMarks();
+    for (const c of cords) drawCord(c);
+    drawBar();
+    for (const c of cords) drawLoop(c);
+  }
+
+  // ================== BUCLE (pausa cuando sale de pantalla) ==================
+  let visible = true;
+  let last = performance.now();
+  let rafId = 0;
+
+  function frame(now) {
+    rafId = 0;
+    if (!visible) return;
+    const dt = Math.min((now - last) / 1000, 0.04);
+    last = now;
+
+    const moving = !reduceMotion && step(dt);
+    if (moving || dirty) {
+      render();
+      dirty = false;
+    }
+    rafId = requestAnimationFrame(frame);
+  }
+
+  function startLoop() {
+    if (!rafId && visible) {
+      last = performance.now();
+      rafId = requestAnimationFrame(frame);
+    }
+  }
+
+  const observer = new IntersectionObserver(entries => {
+    visible = entries[0].isIntersecting;
+    if (visible) startLoop();
+  }, { rootMargin: '80px' });
+  observer.observe(canvas);
+
+  resize();
+  render();
+  startLoop();
+})();
+</script>
+</body>
+</html>
