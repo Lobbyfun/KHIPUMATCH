@@ -241,6 +241,23 @@
     }
   });
 
+  const visionView = App.createVisionView($('view-vision'), {
+    onViewQuipu(qu) {
+      els.quipuSelect.value = qu;
+      state.quipuWindowStart = 0;
+      state.highlightRowIdx = null;
+      switchTab('quipu');
+      $('view-quipu').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    },
+    onLoadScannedAsCsv(csvText, name) {
+      loadText(csvText, name);
+      showToast(`Khipu escaneado cargado en el Visor 3D interactivo (${name}).`);
+    },
+    onToast(msg) {
+      showToast(msg);
+    }
+  });
+
   // ================== CARGA Y DETECCIÓN DE ESQUEMA ==================
   function fillSelect(sel, values) {
     sel.innerHTML = '<option value="">Todos</option>' +
@@ -655,7 +672,7 @@
   function switchTab(tab) {
     state.activeTab = tab;
     document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
-    ['quipu', 'match', 'table', 'stats', 'query'].forEach(t => $(`view-${t}`).classList.toggle('hidden', t !== tab));
+    ['quipu', 'match', 'vision', 'table', 'stats', 'query'].forEach(t => $(`view-${t}`).classList.toggle('hidden', t !== tab));
     $('btn-cols-toggle').classList.toggle('hidden', tab !== 'table');
     renderActiveView();
   }
@@ -663,6 +680,7 @@
   function renderActiveView() {
     if (state.activeTab === 'quipu') renderKhipuScene();
     else if (state.activeTab === 'match') matchView.render(state);
+    else if (state.activeTab === 'vision') visionView.render(state);
     else if (state.activeTab === 'table') tableView.render();
     else if (state.activeTab === 'stats') App.statsView.renderStats(els.statsGrid, state);
   }
@@ -935,6 +953,11 @@
 
   function readFile(file) {
     if (!file) return;
+    if (file.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|avif|svg|ico|tiff?)$/i.test(file.name)) {
+      switchTab('vision');
+      visionView.analyzeFile(file, state);
+      return;
+    }
     const reader = new FileReader();
     reader.onload = () => loadText(reader.result, file.name);
     reader.onerror = () => showToast('Error al leer el archivo.');

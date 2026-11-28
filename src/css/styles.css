@@ -1334,3 +1334,150 @@ body.km-locked > main {
 .km-shake {
   animation: kmShake 0.36s ease;
 }
+
+/* ---------- Escáner Visual de Khipus ---------- */
+.vision-hero {
+  margin-bottom: 14px;
+}
+.vision-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.vision-dropzone {
+  border: 2px dashed color-mix(in srgb, var(--accent) 45%, var(--border));
+  border-radius: 11px;
+  padding: 20px 16px;
+  text-align: center;
+  background: var(--surface-2);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: border-color 0.15s, background 0.15s;
+}
+.vision-dropzone:hover,
+.vision-dropzone.dragover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.vision-result-grid {
+  display: grid;
+  grid-template-columns: minmax(300px, 1fr) minmax(360px, 1.35fr);
+  gap: 14px;
+  align-items: start;
+}
+@media (max-width: 920px) {
+  .vision-result-grid { grid-template-columns: 1fr; }
+}
+.vision-status-badge {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 800;
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+.vision-status-badge.ok {
+  background: color-mix(in srgb, var(--ok) 15%, var(--surface));
+  color: var(--ok);
+  border: 1px solid color-mix(in srgb, var(--ok) 45%, var(--border));
+}
+.vision-status-badge.err {
+  background: color-mix(in srgb, #c92a2e 15%, var(--surface));
+  color: #c92a2e;
+  border: 1px solid color-mix(in srgb, #c92a2e 45%, var(--border));
+}
+.vision-canvas-box {
+  background: #14100e;
+  border-radius: 10px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  display: flex;
+  justify-content: center;
+}
+#vision-overlay-canvas {
+  width: 100%;
+  max-width: 520px;
+  height: auto;
+  border-radius: 6px;
+  display: block;
+}
+.vision-checks {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.vcheck-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  padding: 5px 9px;
+  border-radius: 7px;
+  background: var(--surface-2);
+}
+.vcheck-row.ok span { color: var(--ok); font-weight: 600; }
+.vcheck-row.fail span { color: #c92a2e; font-weight: 600; }
+.vcheck-row code { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+.vision-reject-box {
+  padding: 18px;
+  border-radius: 10px;
+  background: color-mix(in srgb, #c92a2e 7%, var(--surface-2));
+  border: 1px solid color-mix(in srgb, #c92a2e 32%, var(--border));
+}
+.vision-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: 7px;
+  margin-bottom: 10px;
+}
+.vkpi {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+}
+.vkpi span { font-size: 10.5px; color: var(--muted); }
+.vkpi strong { font-family: var(--mono); font-size: 15px; }
+.vision-narrative {
+  background: var(--surface-2);
+  border-left: 3px solid var(--accent);
+  border-radius: 0 8px 8px 0;
+  padding: 9px 12px;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.vision-narrative p { margin: 0 0 6px; }
+.vision-narrative p:last-child { margin-bottom: 0; }
+.vision-groups-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 7px;
+}
+.vgroup-card {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11.5px;
+}
+.vision-closest {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.vclosest-pill {
+  font-size: 11.5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+}

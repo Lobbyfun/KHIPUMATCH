@@ -170,6 +170,7 @@
       <div class="tab-group">
         <button class="tab-btn active khipu-only" data-tab="quipu">Khipu Realista a Color</button>
         <button class="tab-btn khipu-only" data-tab="match">Top 5 KhipuMatch</button>
+        <button class="tab-btn" data-tab="vision">Escáner Visual (Imagen)</button>
         <button class="tab-btn" data-tab="table">Tabla Rainbow CSV</button>
         <button class="tab-btn" data-tab="stats">Estadísticas y Sumas</button>
         <button class="tab-btn" data-tab="query">Consulta Rápida (RBQL)</button>
@@ -268,7 +269,10 @@
     <!-- Vista 2: Top 5 KhipuMatch (Auditoría + 45/45/10 + 1000 Monte Carlo) -->
     <section id="view-match" class="hidden"></section>
 
-    <!-- Vista 3: Tabla Rainbow CSV -->
+    <!-- Vista 3: Escáner Visual de Imágenes de Khipus -->
+    <section id="view-vision" class="hidden"></section>
+
+    <!-- Vista 4: Tabla Rainbow CSV -->
     <section id="view-table" class="panel hidden">
       <div id="col-bar" class="col-bar hidden"></div>
       <div class="table-wrap">
@@ -342,8 +346,10 @@
 <script defer src="src/js/engine/khipu-renderer.js"></script>
 <script defer src="src/js/engine/khipu-engine.js"></script>
 <script defer src="src/js/core/khipu-matcher.js"></script>
+<script defer src="src/js/core/khipu-vision.js"></script>
 <script defer src="src/js/views/drawer.js"></script>
 <script defer src="src/js/views/match-view.js"></script>
+<script defer src="src/js/views/vision-view.js"></script>
 <script defer src="src/js/views/table-view.js"></script>
 <script defer src="src/js/views/stats-view.js"></script>
 <script defer src="src/js/views/query-view.js"></script>
