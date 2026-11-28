@@ -61,15 +61,20 @@
 </div>
 
 <header>
-  <div class="brand">
-    <img src="assets/img/khipumatch-emblem.png" alt="KHIPUMATCH" class="brand-logo" width="34" height="34" decoding="async">
-    <h1>KHIPUMATCH</h1>
-    <span id="file-badge" class="badge">Sin archivo cargado</span>
-    <span id="sep-badge" class="badge hidden"></span>
+  <div class="header-top">
+    <div class="brand">
+      <img src="assets/img/khipumatch-emblem.png" alt="KHIPUMATCH" class="brand-logo" width="34" height="34" decoding="async">
+      <h1>KHIPUMATCH</h1>
+      <span id="file-badge" class="badge">Sin archivo cargado</span>
+      <span id="sep-badge" class="badge hidden"></span>
+    </div>
+    <button id="btn-lock-app" class="btn-logout" title="Cerrar sesión y volver a pedir la contraseña SHA-256">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+      Cerrar sesión
+    </button>
   </div>
   <div class="header-actions">
     <input type="file" id="file-input" accept=".csv,.scv,.svc,.tsv,.txt" class="hidden">
-    <button id="btn-lock-app" title="Bloquear pantalla y pedir contraseña nuevamente">🔒 Bloquear</button>
     <button id="btn-replay-intro" title="Reproducir animación inicial del Quipukamayoc">↻ Intro</button>
     <button id="btn-load-huanuco" title="Cargar el modelo etnohistórico de Huánuco (28 cuerdas, con subsidiarias 3.1 y 4.1)">Modelo Huánuco (QU10001)</button>
     <button id="btn-load-corpus" title="Cargar el corpus completo del Hackatón (582 quipus, 37,526 cuerdas)">Corpus 582 Quipus</button>
