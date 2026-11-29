@@ -993,25 +993,66 @@ body.km-intro-lock {
 .cons-dot.broken { border: 1.5px dashed #f0b44c; background: rgba(240, 180, 76, 0.28); }
 .cons-dot.hatch  { background: repeating-linear-gradient(-45deg, #bfb5a4 0 2px, #595046 2px 4px); border-radius: 2px; }
 
-.compare-panel {
+.khipu-stages-grid {
   margin-top: 10px;
-  padding: 10px 12px;
+  display: block;
+}
+.khipu-stages-grid.is-comparing {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: stretch;
+}
+.khipu-stages-grid.is-comparing.is-stacked {
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (max-width: 960px) {
+  .khipu-stages-grid.is-comparing {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.compare-panel,
+.khipu-stages-grid.is-comparing .main-khipu-col {
+  padding: 10px 11px;
   border-radius: 12px;
-  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
   border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border));
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.khipu-stages-grid.is-comparing .main-khipu-col {
+  background: color-mix(in srgb, var(--ok) 6%, var(--surface));
+  border-color: color-mix(in srgb, var(--ok) 42%, var(--border));
 }
 .compare-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
   margin-bottom: 8px;
-  font-size: 12.5px;
+  font-size: 12px;
+  min-height: 28px;
+}
+.compare-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.compare-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.khipu-stages-grid.is-comparing .khipu-stage-wrap {
+  min-height: 580px;
+  max-height: 600px;
 }
 .compare-stage {
-  min-height: 460px;
-  max-height: 520px;
+  min-height: 580px;
 }
 
 /* ---------- Laboratorio Interactivo 1,000 Permutaciones Monte Carlo ---------- */

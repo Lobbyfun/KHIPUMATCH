@@ -67,8 +67,16 @@
     quipuMuseumToggle: $('quipu-museum-toggle'),
     quipuXrayToggle: $('quipu-xray-toggle'),
     quipuCompareBtn: $('quipu-compare-btn'),
+    stagesGrid: $('khipu-stages-grid'),
     comparePanel: $('compare-huanuco-panel'),
     compareMetricsPill: $('compare-metrics-pill'),
+    candidateCompareHead: $('candidate-compare-head'),
+    candidateCompareTitle: $('candidate-compare-title'),
+    candidateComparePill: $('candidate-compare-pill'),
+    compareStageWrap: $('compare-stage-wrap'),
+    mainStageWrap: $('main-stage-wrap'),
+    chkSyncScroll: $('chk-sync-scroll'),
+    btnToggleCompareLayout: $('btn-toggle-compare-layout'),
     statsGrid: $('stats-grid'),
     toast: $('toast'),
     codeForm: $('code-search-form'),
@@ -172,12 +180,72 @@
     compareEngine.loadNormalizedCords(huanucoRefCache);
   }
 
+  let compareStacked = false;
+  let syncingScroll = false;
+
+  function updateCandidateCompareBadge(qu, allRecords) {
+    if (!els.candidateCompareTitle || !els.candidateComparePill) return;
+    const totalN = allRecords.length;
+    let totalVal = 0, validCnt = 0;
+    let openSum = 0, bodySum = 0, closeSum = 0;
+    for (const r of allRecords) {
+      const v = (r.valorStr !== '' && r.valorStr != null && !isNaN(Number(r.valorStr))) ? Number(r.valorStr) : null;
+      if (v !== null) {
+        validCnt++;
+        totalVal += v;
+        if (r.zone === 'open') { openSum += v; bodySum += v; }
+        else if (r.zone === 'mid') { bodySum += v; }
+        else if (r.zone === 'close') { closeSum += v; }
+      }
+    }
+    const intPct = totalN > 0 ? ((validCnt / totalN) * 100).toFixed(1) : '0.0';
+    const bipPct = bodySum > 0 ? ((openSum / bodySum) * 100).toFixed(1) : '—';
+    const ciePct = totalVal > 0 ? ((closeSum / totalVal) * 100).toFixed(1) : '—';
+    els.candidateCompareTitle.textContent = `Candidato · ${qu}`;
+    els.candidateComparePill.textContent = `${totalN} cuerdas · ${intPct}% int. · Bip. ${bipPct}% · Cierre ${ciePct}%`;
+  }
+
   function setCompareMode(on) {
     if (!els.comparePanel) return;
     compareActive = on && state.schema === 'corpus';
     els.comparePanel.classList.toggle('hidden', !compareActive);
+    if (els.candidateCompareHead) els.candidateCompareHead.classList.toggle('hidden', !compareActive);
+    if (els.stagesGrid) {
+      els.stagesGrid.classList.toggle('is-comparing', compareActive);
+      els.stagesGrid.classList.toggle('is-stacked', compareActive && compareStacked);
+    }
     if (els.quipuCompareBtn) els.quipuCompareBtn.classList.toggle('active', compareActive);
     if (compareActive) ensureHuanucoCompareLoaded();
+    // Invalidar rects cacheados para que los tooltips sigan exactos tras cambiar de 1 a 2 columnas
+    khipuEngine._cachedRect = null;
+    if (compareEngine) compareEngine._cachedRect = null;
+  }
+
+  // Sincronización proporcional de scroll horizontal entre Huánuco (izquierda) y Candidato (derecha)
+  function wireSyncScroll(src, dst) {
+    if (!src || !dst) return;
+    src.addEventListener('scroll', () => {
+      if (!compareActive || syncingScroll) return;
+      if (els.chkSyncScroll && !els.chkSyncScroll.checked) return;
+      const maxS = src.scrollWidth - src.clientWidth;
+      const maxD = dst.scrollWidth - dst.clientWidth;
+      if (maxS <= 0 || maxD <= 0) return;
+      syncingScroll = true;
+      dst.scrollLeft = (src.scrollLeft / maxS) * maxD;
+      requestAnimationFrame(() => { syncingScroll = false; });
+    }, { passive: true });
+  }
+  wireSyncScroll(els.compareStageWrap, els.mainStageWrap);
+  wireSyncScroll(els.mainStageWrap, els.compareStageWrap);
+
+  if (els.btnToggleCompareLayout) {
+    els.btnToggleCompareLayout.onclick = () => {
+      compareStacked = !compareStacked;
+      if (els.stagesGrid) els.stagesGrid.classList.toggle('is-stacked', compareActive && compareStacked);
+      els.btnToggleCompareLayout.textContent = compareStacked ? '⇄ Al costado' : '↕ Apilar';
+      khipuEngine._cachedRect = null;
+      if (compareEngine) compareEngine._cachedRect = null;
+    };
   }
 
   const tableView = App.createTableView({
@@ -602,6 +670,7 @@
     const qu = els.quipuSelect.value || state.quList[0];
     const allRecords = buildNormalizedRecords(qu);
     const total = allRecords.length;
+    if (state.schema === 'corpus') updateCandidateCompareBadge(qu, allRecords);
 
     const colorMap = new Map(), groupFirstIdx = new Map();
     let totalVal = 0, valCount = 0, totalKnots = 0, subCount = 0;

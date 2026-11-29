@@ -220,29 +220,47 @@
 
       <div id="quipu-palette" class="quipu-palette"></div>
 
-      <!-- Panel de Comparación Lado a Lado con Modelo Huánuco (QU10001) -->
-      <div id="compare-huanuco-panel" class="compare-panel hidden">
-        <div class="compare-head">
-          <div>
-            <strong>Modelo Etnohistórico de Referencia · Huánuco (QU10001)</strong>
-            <span id="compare-metrics-pill" class="badge ok" style="margin-left:8px;">26 cuerdas principales · Bipartición 49.5% / 50.5% · Cierre 24.8%</span>
+      <!-- Contenedor de escenarios: 1 columna normal / 2 columnas al costado al comparar con Huánuco -->
+      <div id="khipu-stages-grid" class="khipu-stages-grid">
+        <!-- Columna izquierda: Referencia Huánuco (QU10001) -->
+        <div id="compare-huanuco-panel" class="compare-panel hidden">
+          <div class="compare-head">
+            <div class="compare-title-row">
+              <strong>Referencia · Huánuco (QU10001)</strong>
+              <span id="compare-metrics-pill" class="badge ok">26 cuerdas · Bip. 49.5% · Cierre 24.8%</span>
+            </div>
+            <div class="compare-head-actions">
+              <label class="check-label" style="font-size:11.5px;" title="Sincronizar el desplazamiento horizontal de ambos khipus">
+                <input type="checkbox" id="chk-sync-scroll" checked> Sincronizar
+              </label>
+              <button id="btn-toggle-compare-layout" style="padding:3px 8px; font-size:11.5px;" title="Alternar vista al costado o apilada">↕ Apilar</button>
+              <button id="btn-close-compare" style="padding:3px 8px; font-size:11.5px;">✕</button>
+            </div>
           </div>
-          <button id="btn-close-compare" style="padding:3px 9px; font-size:12px;">Cerrar comparación ✕</button>
+          <div id="compare-stage-wrap" class="khipu-stage-wrap compare-stage">
+            <canvas id="compare-canvas" aria-label="Referencia interactiva Modelo Huánuco QU10001"></canvas>
+            <div id="compare-tooltip" class="cord-tooltip hidden"></div>
+          </div>
         </div>
-        <div class="khipu-stage-wrap compare-stage">
-          <canvas id="compare-canvas" aria-label="Referencia interactiva Modelo Huánuco QU10001"></canvas>
-          <div id="compare-tooltip" class="cord-tooltip hidden"></div>
-        </div>
-      </div>
 
-      <div class="khipu-stage-wrap" style="margin-top:10px;">
-        <canvas id="khipu-canvas" aria-label="Visualización realista e interactiva del khipu a color"></canvas>
-        <div id="cord-tooltip" class="cord-tooltip hidden"></div>
-        <div class="conservation-bar" aria-label="Leyenda visual de conservación">
-          <span class="cons-chip ok"><i class="cons-dot solid"></i>Íntegra con valor</span>
-          <span class="cons-chip intact"><i class="cons-dot ring"></i>Íntegra sin nudos (0)</span>
-          <span class="cons-chip null"><i class="cons-dot broken"></i>Deterioro / NULL</span>
-          <span class="cons-chip miss"><i class="cons-dot hatch"></i>Sin registro color</span>
+        <!-- Columna derecha (o completa): Khipu Activo -->
+        <div id="main-khipu-col" class="main-khipu-col">
+          <div id="candidate-compare-head" class="compare-head candidate-head hidden">
+            <div class="compare-title-row">
+              <strong id="candidate-compare-title">Candidato activo</strong>
+              <span id="candidate-compare-pill" class="badge"></span>
+            </div>
+          </div>
+          <div id="main-stage-wrap" class="khipu-stage-wrap">
+            <canvas id="khipu-canvas" aria-label="Visualización realista e interactiva del khipu a color"></canvas>
+            <div id="cord-tooltip" class="cord-tooltip hidden"></div>
+            <div class="conservation-bar" aria-label="Leyenda visual de conservación">
+              <span class="cons-chip ok"><i class="cons-dot solid"></i>Íntegra con valor</span>
+              <span class="cons-chip intact"><i class="cons-dot ring"></i>Íntegra sin nudos (0)</span>
+              <span class="cons-chip null"><i class="cons-dot broken"></i>Deterioro / NULL</span>
+              <span class="cons-chip miss"><i class="cons-dot hatch"></i>Sin registro color</span>
+            </div>
+          </div>
         </div>
       </div>
 
