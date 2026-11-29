@@ -1660,3 +1660,44 @@ body.km-locked > main {
   padding: 5px 10px;
   border-radius: 999px;
 }
+.vision-ai-box {
+  margin-top: 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
+  border-radius: 10px;
+  background: var(--surface-2);
+  padding: 8px 11px;
+}
+.vision-ai-box > summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--accent);
+  user-select: none;
+}
+.vision-ai-body {
+  margin-top: 9px;
+}
+.vision-ai-controls {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.vision-ai-controls input {
+  flex: 1;
+  min-width: 210px;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.vision-ai-err {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #c92a2e;
+  font-weight: 600;
+}
+.vision-ai-result {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}

@@ -1,6 +1,6 @@
 // Vista Escáner Visual de Khipus:
 // Lee cualquier formato de imagen (PNG, JPG, WEBP, GIF, BMP, AVIF, SVG...), valida si contiene un Khipu
-// y genera la descripción detallada de valores, grupos, colores Ascher y comparación con nuestra investigación.
+// con Motor CV v3 (Auto-ROI de museo + Crestas 1D + Textura |Gy|) y permite potenciar opcionalmente con Gemini Vision.
 (() => {
   const App = (window.QuipuApp = window.QuipuApp || {});
   const esc = App.escHtml;
@@ -9,11 +9,16 @@
     let lastAnalysis = null;
     let lastImgEl = null;
     let lastFileName = '';
+    let geminiApiKey = ''; // Volátil solo en RAM (nunca se guarda en disco/storage)
+    let aiState = { loading: false, error: '', result: null };
 
     function buildResearchNarrative(a) {
       const lines = [];
+      const roiNote = a.roi && a.roi.hasBoard
+        ? ` (tras aislar automáticamente el tablero/vitrina de museo de ${a.roi.x1 - a.roi.x0 + 1}×${a.roi.y1 - a.roi.y0 + 1}px excluyendo pared y carteles)`
+        : '';
       lines.push(
-        `El escáner identificó un ejemplar con <strong>${a.nCords} cuerdas colgantes principales</strong> organizadas en <strong>${a.nGroups} ${a.nGroups === 1 ? 'bloque continuo' : 'subgrupos físicos'}</strong>, con <strong>${a.totalKnots} agrupaciones de nudos</strong> y una suma decimal estimada de <strong>${a.totalSum.toLocaleString('es-PE')}</strong>.`
+        `El motor <strong>${esc(a.engineVersion || 'CV v3')}</strong> identificó un ejemplar con <strong>${a.nCords} cuerdas colgantes principales</strong> organizadas en <strong>${a.nGroups} ${a.nGroups === 1 ? 'bloque continuo' : 'subgrupos físicos'}</strong>${roiNote}, con <strong>${a.totalKnots} agrupaciones de nudos</strong> y una suma decimal estimada de <strong>${a.totalSum.toLocaleString('es-PE')}</strong>.`
       );
       if (a.totalSum > 0) {
         const bipDist = Math.abs(a.pEst - 51.55);
@@ -66,10 +71,82 @@
       return scored.slice(0, 3);
     }
 
+    function encodeImageForAi(imgEl) {
+      const maxDim = 1024;
+      const natW = imgEl.naturalWidth || imgEl.width;
+      const natH = imgEl.naturalHeight || imgEl.height;
+      const sc = Math.min(1, maxDim / Math.max(natW, natH));
+      const cv = document.createElement('canvas');
+      cv.width = Math.max(64, Math.round(natW * sc));
+      cv.height = Math.max(64, Math.round(natH * sc));
+      cv.getContext('2d').drawImage(imgEl, 0, 0, cv.width, cv.height);
+      const dataUrl = cv.toDataURL('image/jpeg', 0.88);
+      return dataUrl.split(',')[1];
+    }
+
+    async function runGeminiVision(state) {
+      if (!lastImgEl) return;
+      const key = (geminiApiKey || '').trim();
+      if (!key) {
+        aiState = { loading: false, error: 'Ingresa tu API Key de Google Gemini para ejecutar la lectura profunda con IA.', result: null };
+        render(state);
+        return;
+      }
+      aiState = { loading: true, error: '', result: null };
+      render(state);
+
+      try {
+        const b64 = encodeImageForAi(lastImgEl);
+        const cvHint = lastAnalysis
+          ? `Referencia del motor CV local: ${lastAnalysis.nCords} cuerdas trazadas, ${lastAnalysis.nGroups} subgrupos, ${lastAnalysis.totalKnots} nodos, colores ${lastAnalysis.uniqColors.join(', ')}.`
+          : '';
+        const prompt = [
+          'Eres un investigador experto en Quipus Incas (codificación Ascher / Open Khipu Repository) y en la investigación KHIPUMATCH basada en el Quipu de Huánuco (QU10001: 26 cuerdas principales + 2 subsidiarias, 6 subgrupos, bipartición 51.55%/48.45%, cierre 25.77%, alternancia cromática R=0.593).',
+          'Analiza con rigor científico esta imagen. PRIMERO valida si realmente contiene un Khipu (real de museo, réplica o ilustración técnica). Si NO contiene un khipu, responde es_khipu=false y no inventes datos.',
+          cvHint,
+          'Devuelve ÚNICAMENTE un objeto JSON válido con esta estructura exacta (sin markdown):',
+          '{"es_khipu":true,"confianza":95,"tipo_soporte":"foto real de museo sobre tablero oscuro","cuerdas_principales":26,"cuerdas_subsidiarias":2,"subgrupos":4,"colores_ascher":["W","AB","MB","BL","GG"],"bandas_nudos":"100s, 10s y 1s visibles","descripcion_general":"...","comparacion_huanuco":"...","grupos":[{"grupo":1,"cuerdas":6,"colores":"W, MB, BL","observacion":"..."}]}'
+        ].join('\n');
+
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(key)}`;
+        const resp = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{
+              parts: [
+                { text: prompt },
+                { inline_data: { mime_type: 'image/jpeg', data: b64 } }
+              ]
+            }],
+            generationConfig: { temperature: 0.2, responseMimeType: 'application/json' }
+          })
+        });
+        if (!resp.ok) {
+          const errTxt = await resp.text().catch(() => '');
+          throw new Error(`HTTP ${resp.status}${errTxt ? `: ${errTxt.slice(0, 140)}` : ''}`);
+        }
+        const data = await resp.json();
+        const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        const cleanJson = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
+        const parsed = JSON.parse(cleanJson);
+        aiState = { loading: false, error: '', result: parsed };
+        if (callbacks.onToast) {
+          callbacks.onToast(parsed.es_khipu
+            ? `Gemini Vision validó el Khipu (${parsed.confianza || 90}% confianza).`
+            : 'Gemini Vision determinó que la imagen no corresponde a un Khipu.');
+        }
+      } catch (err) {
+        aiState = { loading: false, error: `No se pudo completar Gemini Vision: ${err.message}`, result: null };
+      }
+      render(state);
+    }
+
     function analyzeSource(imgEl, fileName, state) {
       try {
         lastImgEl = imgEl;
         lastFileName = fileName;
+        aiState = { loading: false, error: '', result: null };
         lastAnalysis = App.khipuVision.analyzeImageElement(imgEl);
         render(state);
         if (callbacks.onToast) {
@@ -100,6 +177,55 @@
       reader.readAsDataURL(file);
     }
 
+    function renderAiSection() {
+      const r = aiState.result;
+      return `
+        <details class="vision-ai-box" ${aiState.loading || aiState.error || r ? 'open' : ''}>
+          <summary>✨ Potenciar con IA Vision (Gemini 2.5 Flash — opcional para fotos complejas)</summary>
+          <div class="vision-ai-body">
+            <p style="margin:0 0 8px; font-size:12px; color:var(--muted);">
+              Nuestro <strong>Motor CV v3</strong> ya procesa fotos reales de museo localmente sin internet ni claves. Si deseas una segunda opinión etnohistórica profunda (cuerdas subsidiarias, tipos de nudo y lectura semántica), puedes usar opcionalmente tu propia <strong>Gemini API Key</strong> (solo en memoria RAM, nunca se guarda).
+            </p>
+            <div class="vision-ai-controls">
+              <input type="password" id="vision-gemini-key" value="${esc(geminiApiKey)}" placeholder="Pega tu Gemini API Key (AIza...) — opcional" autocomplete="off">
+              <button type="button" id="btn-vision-gemini" class="primary" ${aiState.loading ? 'disabled' : ''}>
+                ${aiState.loading ? 'Analizando con Gemini…' : 'Analizar con Gemini Vision'}
+              </button>
+            </div>
+            ${aiState.error ? `<div class="vision-ai-err">${esc(aiState.error)}</div>` : ''}
+            ${r ? `
+              <div class="vision-ai-result">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px;">
+                  <strong>Dictamen Gemini Vision · ${esc(r.tipo_soporte || 'Imagen analizada')}</strong>
+                  <span class="vision-status-badge ${r.es_khipu ? 'ok' : 'err'}">
+                    ${r.es_khipu ? `✓ KHIPU IA (${r.confianza || 90}%)` : `✗ NO ES KHIPU (${r.confianza || 0}%)`}
+                  </span>
+                </div>
+                ${r.es_khipu ? `
+                  <div class="vision-kpis" style="margin-bottom:8px;">
+                    <div class="vkpi"><span>Principales</span><strong>${esc(String(r.cuerdas_principales ?? '—'))}</strong></div>
+                    <div class="vkpi"><span>Subsidiarias</span><strong>${esc(String(r.cuerdas_subsidiarias ?? '0'))}</strong></div>
+                    <div class="vkpi"><span>Subgrupos</span><strong>${esc(String(r.subgrupos ?? '—'))}</strong></div>
+                    <div class="vkpi"><span>Colores</span><strong style="font-size:12px;">${esc((r.colores_ascher || []).join(', ') || '—')}</strong></div>
+                  </div>
+                  <p style="margin:0 0 6px; font-size:12.5px;"><strong>Lectura estructural:</strong> ${esc(r.descripcion_general || '')}</p>
+                  <p style="margin:0 0 8px; font-size:12.5px;"><strong>Contraste Huánuco (QU10001):</strong> ${esc(r.comparacion_huanuco || '')}</p>
+                  ${Array.isArray(r.grupos) && r.grupos.length ? `
+                    <div class="vision-groups-grid">
+                      ${r.grupos.map(g => `
+                        <div class="vgroup-card">
+                          <strong>Grupo IA #${esc(String(g.grupo))} (${esc(String(g.cuerdas))}c)</strong>
+                          <span style="font-size:11px; color:var(--muted);">${esc(g.colores || '')}</span>
+                          <span>${esc(g.observacion || '')}</span>
+                        </div>`).join('')}
+                    </div>` : ''}
+                ` : `<p style="margin:0; font-size:12.5px;">${esc(r.descripcion_general || 'La IA no detectó un Khipu en esta imagen.')}</p>`}
+              </div>` : ''}
+          </div>
+        </details>
+      `;
+    }
+
     function render(state) {
       const a = lastAnalysis;
       const closest = a && a.isKhipu ? findClosestCorpusQuipus(a, state) : [];
@@ -111,7 +237,7 @@
             <div>
               <h2 style="margin:0; font-family:var(--serif); font-size:20px;">Escáner Visual de Khipus · Validación y Descifrado Estructural</h2>
               <p style="margin:4px 0 0; color:var(--muted); font-size:12.5px;">
-                Sube una imagen en <strong>cualquier formato</strong> (<code>PNG, JPG, WEBP, GIF, BMP, SVG, AVIF</code>). Primero validamos si la imagen contiene un <strong>Khipu real</strong> y luego desciframos cuerdas, nudos decimales, subgrupos, colores Ascher y afinidad con nuestra investigación de Huánuco.
+                Sube una <strong>foto real de museo</strong> o ilustración en cualquier formato (<code>PNG, JPG, WEBP, GIF, BMP, SVG, AVIF</code>). Nuestro <strong>Motor CV v3</strong> aísla tableros/vitrinas automáticamente (Auto-ROI), rastrea cuerdas en abanico por crestas 1D, detecta nudos por textura <code>|Gy|</code> y calcula estadísticas sobre nuestra base de <strong>Huánuco</strong>.
               </p>
             </div>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
@@ -123,8 +249,8 @@
 
           <input type="file" id="vision-file-input" accept="image/*" class="hidden">
           <div id="vision-dropzone" class="vision-dropzone">
-            <strong>Arrastra y suelta cualquier imagen aquí</strong> o haz clic para seleccionar (PNG, JPG, JPEG, WEBP, GIF, BMP, AVIF, SVG).
-            <span style="font-size:11.5px; color:var(--muted);">Procesamiento local inmediato en tu navegador · Validación estricta antes de descifrar</span>
+            <strong>Arrastra y suelta cualquier imagen aquí</strong>, haz clic para seleccionar o pega con <code>Ctrl+V</code> (PNG, JPG, JPEG, WEBP, GIF, BMP, AVIF, SVG).
+            <span style="font-size:11.5px; color:var(--muted);">Motor CV v3 local inmediato (&lt;120 ms) · Compatible con fotos reales de museo en vitrina oscura o fondo claro</span>
           </div>
         </div>
 
@@ -147,7 +273,7 @@
               </div>
 
               <div class="vision-checks">
-                <strong style="font-size:12px; display:block; margin-bottom:6px;">Auditoría de validación estructural:</strong>
+                <strong style="font-size:12px; display:block; margin-bottom:6px;">Auditoría de validación estructural (${esc(a.engineVersion || 'CV v3')}):</strong>
                 ${a.checks.map(ch => `
                   <div class="vcheck-row ${ch.ok ? 'ok' : 'fail'}">
                     <span>${ch.ok ? '✓' : '✕'} ${esc(ch.label)}</span>
@@ -161,12 +287,13 @@
               ${!a.isKhipu ? `
                 <div class="vision-reject-box">
                   <h3 style="margin-top:0; color:var(--accent);">Descifrado bloqueado por validación</h3>
-                  <p>La imagen cargada <strong>no cumple la morfología mínima de un Khipu</strong> (cuerda principal superior + al menos 3 cuerdas colgantes verticales separadas con abultamientos de nudos).</p>
+                  <p>La imagen cargada <strong>no cumple la morfología mínima de un Khipu</strong> (cuerda principal superior + al menos 3 cuerdas colgantes verticales ancladas arriba con abultamientos de nudos).</p>
                   <p style="color:var(--muted); font-size:12.5px;">
-                    Siguiendo el principio de rigor científico de <strong>KHIPUMATCH</strong>, el sistema rechaza imágenes ajenas (retratos, paisajes, documentos u objetos) y nunca inventa valores ni nudos inexistentes.
+                    Siguiendo el principio de rigor científico de <strong>KHIPUMATCH</strong>, el sistema rechaza imágenes ajenas (retratos, paisajes, documentos u objetos) y nunca inventa valores ni nudos inexistentes. Si tu foto está muy inclinada o con reflejos fuertes, puedes probar la opción <strong>Gemini Vision</strong> abajo.
                   </p>
                   <button id="btn-vision-try-emblem" class="primary">Probar con nuestro Khipu de 9 cuerdas</button>
                 </div>
+                ${renderAiSection()}
               ` : `
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
                   <h3 style="margin:0; font-family:var(--serif); font-size:17px;">Descifrado Detallado (Base Metodología Huánuco)</h3>
@@ -186,6 +313,8 @@
                 <div class="vision-narrative">
                   ${narrative.map(p => `<p>${p}</p>`).join('')}
                 </div>
+
+                ${renderAiSection()}
 
                 <h4 style="margin:12px 0 6px; font-size:13px;">Resumen por Subgrupos Físicos Detectados</h4>
                 <div class="vision-groups-grid">
@@ -312,14 +441,42 @@
         };
       }
 
+      // Eventos Gemini Vision opcional
+      const keyInp = container.querySelector('#vision-gemini-key');
+      if (keyInp) keyInp.oninput = () => { geminiApiKey = keyInp.value; };
+      const btnGem = container.querySelector('#btn-vision-gemini');
+      if (btnGem) btnGem.onclick = () => runGeminiVision(state);
+
       container.querySelectorAll('.vclosest-pill').forEach(btn => {
         btn.onclick = () => callbacks.onViewQuipu && callbacks.onViewQuipu(btn.dataset.qu);
       });
     }
 
+    // Permitir pegar imagen directamente con Ctrl+V cuando la pestaña del Escáner está activa
+    let lastStateRef = null;
+    window.addEventListener('paste', e => {
+      if (container.classList.contains('hidden')) return;
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (const it of items) {
+        if (it.type && it.type.startsWith('image/')) {
+          const file = it.getAsFile();
+          if (file && lastStateRef) {
+            e.preventDefault();
+            handleFile(file, lastStateRef);
+            return;
+          }
+        }
+      }
+    });
+
     return {
-      render,
+      render(state) {
+        lastStateRef = state;
+        render(state);
+      },
       analyzeFile(file, state) {
+        lastStateRef = state;
         handleFile(file, state);
       }
     };
