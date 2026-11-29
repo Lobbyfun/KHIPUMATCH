@@ -1,9 +1,9 @@
-// Motor de Visión Computacional KHIPUMATCH v3 (100% cliente, apto para fotos reales de museo e ilustraciones):
-// 1. Auto-ROI contiguo desde el núcleo de la imagen: aísla vitrinas/tableros oscuros excluyendo paredes y carteles.
-// 2. Segmentación adaptativa por imagen integral (Summed-Area Table O(1)/píxel) + extracción de crestas 1D (ridge peaks).
-// 3. Rastreador multi-fila con inercia de pendiente (cuerdas reales en abanico y paquetes densos de 20-35+ cuerdas).
-// 4. Detección híbrida de nudos (ensanchamiento local + textura vertical |Gy|) por bandas decimales (100s/10s/1s).
-// 5. Clasificación cromática Ascher/OKR, subgrupos por espaciado superior y estadística Huánuco (45/45/10).
+// Motor de Visión Computacional KHIPUMATCH v4 (100% cliente, universal para fotos reales de museo, close-ups e ilustraciones):
+// 1. Histograma 3D RGB del núcleo interior (moda real del fondo): inmune a barras negras/watermarks, marcos y carteles.
+// 2. Auto-ROI bidireccional contiguo: aísla vitrinas oscuras sobre pared clara Y láminas claras dentro de marcos/barras oscuras.
+// 3. Señal unificada de contraste 1D (crestas de luminancia en fondo oscuro + distancia cromática en fondo claro/papel/lino).
+// 4. Rastreador multi-fila con inercia de pendiente + detector híbrido de nudos (ensanchamiento + textura |Gy|).
+// 5. Validación estructural estricta (cuerda superior o cortina densa en primer plano) + clasificación Ascher invariante a luz.
 (() => {
   const App = (window.QuipuApp = window.QuipuApp || {});
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -24,7 +24,6 @@
       const rm = (r + pr) * 0.5;
       const dr = r - pr, dg = g - pg, db = b - pb;
       const redmean = (2 + rm / 256) * dr * dr + 4 * dg * dg + (2 + (255 - rm) / 256) * db * db;
-      // Componente de cromaticidad invariante a iluminación (evita que azules/verdes claros de museo caigan en gris G)
       const pAvg = (pr + pg + pb) / 3;
       const dcr = cr - (pr - pAvg), dcg = cg - (pg - pAvg), dcb = cb - (pb - pAvg);
       const chromaD = dcr * dcr + dcg * dcg + dcb * dcb;
@@ -58,10 +57,52 @@
     return s.length % 2 ? s[m] : (s[m - 1] + s[m]) * 0.5;
   }
 
-  // Detecta tablero/panel de montaje interno (ej. panel negro de museo sobre pared clara con cartel debajo)
-  // Expande CONTIGUAMENTE desde el núcleo oscuro para no saltar nunca sobre texto negro de carteles externos.
-  function detectDisplayROI(lum, W, H, hasAlphaBg) {
-    if (hasAlphaBg) return { x0: 0, y0: 0, x1: W - 1, y1: H - 1, isDarkBoard: false, boardLum: 255, hasBoard: false };
+  // Estima el color real dominante del fondo (moda del histograma 3D 8×8×8 en el interior de la imagen)
+  // Inmune a marcos oscuros, bandas de marcas de agua (ej. alamy/getty) o carteles externos!
+  function estimateInteriorBgRgb(px, W, H) {
+    const bins = new Uint32Array(512);
+    const sumR = new Float64Array(512);
+    const sumG = new Float64Array(512);
+    const sumB = new Float64Array(512);
+    const x0 = Math.floor(W * 0.14), x1 = Math.floor(W * 0.86);
+    const y0 = Math.floor(H * 0.08), y1 = Math.floor(H * 0.78);
+    let total = 0;
+    for (let y = y0; y < y1; y += 2) {
+      const ro = y * W;
+      for (let x = x0; x < x1; x += 2) {
+        const o = (ro + x) * 4;
+        if (px[o + 3] < 80) continue;
+        const r = px[o], g = px[o + 1], b = px[o + 2];
+        const bi = ((r >> 5) << 6) | ((g >> 5) << 3) | (b >> 5);
+        bins[bi]++;
+        sumR[bi] += r;
+        sumG[bi] += g;
+        sumB[bi] += b;
+        total++;
+      }
+    }
+    let bestBi = 0, bestCnt = 0;
+    for (let i = 0; i < 512; i++) {
+      if (bins[i] > bestCnt) { bestCnt = bins[i]; bestBi = i; }
+    }
+    const bgR = bestCnt ? sumR[bestBi] / bestCnt : 240;
+    const bgG = bestCnt ? sumG[bestBi] / bestCnt : 240;
+    const bgB = bestCnt ? sumB[bestBi] / bestCnt : 240;
+    const bgLum = 0.299 * bgR + 0.587 * bgG + 0.114 * bgB;
+    return { bgR, bgG, bgB, bgLum, bgShare: total ? bestCnt / total : 0 };
+  }
+
+  // Auto-ROI bidireccional contiguo:
+  // - Caso A: tablero/vitrina oscura dentro de pared o cartel claro (ej. foto real de museo Huánuco)
+  // - Caso B: lámina/tela/papel claro rodeado por bordes o franjas negras (ej. marcos, letterbox o barra watermark)
+  // - Caso C: escena completa (oscura o clara) sin marcos externos
+  function detectDisplayROI(px, lum, W, H, hasAlphaBg) {
+    if (hasAlphaBg) {
+      return { x0: 0, y0: 0, x1: W - 1, y1: H - 1, isDarkBoard: false, boardLum: 255, bgR: 255, bgG: 255, bgB: 255, hasBoard: false };
+    }
+
+    const dom = estimateInteriorBgRgb(px, W, H);
+    const domLum = dom.bgLum;
 
     let outerSum = 0, outerCnt = 0;
     for (let x = 0; x < W; x += 2) {
@@ -74,27 +115,11 @@
     }
     const outerLum = outerSum / Math.max(1, outerCnt);
 
-    // Histograma del núcleo central para identificar el fondo real del soporte
-    const hist = new Uint32Array(16);
     const cx0 = Math.floor(W * 0.18), cx1 = Math.floor(W * 0.82);
-    const cy0 = Math.floor(H * 0.08), cy1 = Math.floor(H * 0.72);
-    for (let y = cy0; y < cy1; y += 2) {
-      const ro = y * W;
-      for (let x = cx0; x < cx1; x += 2) {
-        const b = Math.min(15, Math.floor(lum[ro + x] / 16));
-        hist[b]++;
-      }
-    }
-    let domBin = 0, domCnt = 0;
-    for (let b = 0; b < 16; b++) {
-      if (hist[b] > domCnt) { domCnt = hist[b]; domBin = b; }
-    }
-    const domLum = domBin * 16 + 8;
 
-    // Caso A: Tablero oscuro de museo (domLum < 85) rodeado por pared/cartel claro (outerLum > 130)
-    if (domLum < 85 && outerLum > 130) {
+    // Caso A: Tablero oscuro de museo (domLum < 88) rodeado por pared/cartel claro (outerLum > 130)
+    if (domLum < 88 && outerLum > 130) {
       const darkThresh = Math.min(92, domLum + 46);
-      // Buscar fila semilla más oscura en el tercio medio-superior
       let seedY = Math.floor(H * 0.35), bestRowDark = 0;
       for (let y = Math.floor(H * 0.12); y < Math.floor(H * 0.65); y += 2) {
         let dc = 0;
@@ -104,9 +129,7 @@
         if (frac > bestRowDark) { bestRowDark = frac; seedY = y; }
       }
       if (bestRowDark > 0.38) {
-        // Expandir contiguamente arriba y abajo desde seedY
-        let y0 = seedY, y1 = seedY;
-        let gap = 0;
+        let y0 = seedY, y1 = seedY, gap = 0;
         for (let y = seedY - 1; y >= 0; y--) {
           let dc = 0;
           const ro = y * W;
@@ -122,8 +145,6 @@
           if (dc / Math.max(1, cx1 - cx0) > 0.30) { y1 = y; gap = 0; }
           else if (++gap > 4) break;
         }
-
-        // Expandir contiguamente izquierda y derecha desde el centro horizontal
         const seedX = Math.floor(W * 0.50);
         let x0 = seedX, x1 = seedX;
         const nRows = Math.max(1, Math.floor((y1 - y0) / 2));
@@ -141,7 +162,6 @@
           if (dc / nRows > 0.32) { x1 = x; gap = 0; }
           else if (++gap > 4) break;
         }
-
         const rw = x1 - x0 + 1, rh = y1 - y0 + 1;
         if (rw > W * 0.35 && rh > H * 0.35) {
           const padX = Math.round(rw * 0.025), padY = Math.round(rh * 0.015);
@@ -152,18 +172,77 @@
             y1: clamp(y1 - padY, 1, H - 1),
             isDarkBoard: true,
             boardLum: domLum,
+            bgR: dom.bgR, bgG: dom.bgG, bgB: dom.bgB,
             hasBoard: true
           };
         }
       }
     }
 
-    // Caso B: Fondo oscuro uniforme en toda la foto (vitrina oscura sin marco claro)
-    if (domLum < 80 && outerLum < 95) {
-      return { x0: 0, y0: 0, x1: W - 1, y1: H - 1, isDarkBoard: true, boardLum: domLum, hasBoard: false };
+    // Caso B: Fondo claro / papel / tela (domLum >= 120) con marcos o bandas oscuras externas (letterbox / watermark)
+    if (domLum >= 120) {
+      const bgNear = (o) => {
+        const dr = px[o] - dom.bgR, dg = px[o + 1] - dom.bgG, db = px[o + 2] - dom.bgB;
+        return (dr * dr + dg * dg + db * db) < 42 * 42;
+      };
+      // Recortar columnas/filas externas donde dominan bandas oscuras/marcos (sin bgNear)
+      const isRowCanvas = (y) => {
+        let near = 0, dark = 0;
+        const ro = y * W;
+        for (let x = cx0; x < cx1; x += 2) {
+          const idx = ro + x;
+          if (bgNear(idx * 4)) near++;
+          if (lum[idx] < 65) dark++;
+        }
+        const tot = Math.max(1, (cx1 - cx0) / 2);
+        return (near / tot) > 0.22 || (dark / tot) < 0.60;
+      };
+      const isColCanvas = (x, yA, yB) => {
+        let near = 0, dark = 0, tot = 0;
+        for (let y = yA; y <= yB; y += 2) {
+          const idx = y * W + x;
+          if (bgNear(idx * 4)) near++;
+          if (lum[idx] < 65) dark++;
+          tot++;
+        }
+        return (near / Math.max(1, tot)) > 0.22 || (dark / Math.max(1, tot)) < 0.60;
+      };
+
+      const midY = Math.floor(H * 0.42);
+      let y0 = midY, y1 = midY;
+      while (y0 > 0 && isRowCanvas(y0 - 1)) y0--;
+      while (y1 < H - 1 && isRowCanvas(y1 + 1)) y1++;
+
+      const midX = Math.floor(W * 0.50);
+      let x0 = midX, x1 = midX;
+      while (x0 > 0 && isColCanvas(x0 - 1, y0, y1)) x0--;
+      while (x1 < W - 1 && isColCanvas(x1 + 1, y0, y1)) x1++;
+
+      const rw = x1 - x0 + 1, rh = y1 - y0 + 1;
+      const trimmed = (x0 > 4 || x1 < W - 5 || y0 > 4 || y1 < H - 5);
+      if (trimmed && rw > W * 0.40 && rh > H * 0.40) {
+        // Pequeño margen interno para evitar filos coloreados de marco (ej. borde rojo/negro de tarjetas)
+        const padX = Math.max(4, Math.round(rw * 0.025));
+        const padY = Math.max(2, Math.round(rh * 0.015));
+        return {
+          x0: clamp(x0 + padX, 0, W - 2),
+          y0: clamp(y0 + (y0 > 4 ? padY : 0), 0, H - 2),
+          x1: clamp(x1 - padX, 1, W - 1),
+          y1: clamp(y1 - (y1 < H - 5 ? padY : 0), 1, H - 1),
+          isDarkBoard: false,
+          boardLum: domLum,
+          bgR: dom.bgR, bgG: dom.bgG, bgB: dom.bgB,
+          hasBoard: true
+        };
+      }
     }
 
-    return { x0: 0, y0: 0, x1: W - 1, y1: H - 1, isDarkBoard: false, boardLum: outerLum, hasBoard: false };
+    // Caso C: Fondo oscuro uniforme en toda la foto
+    if (domLum < 88 && outerLum < 105) {
+      return { x0: 0, y0: 0, x1: W - 1, y1: H - 1, isDarkBoard: true, boardLum: domLum, bgR: dom.bgR, bgG: dom.bgG, bgB: dom.bgB, hasBoard: false };
+    }
+
+    return { x0: 0, y0: 0, x1: W - 1, y1: H - 1, isDarkBoard: false, boardLum: domLum, bgR: dom.bgR, bgG: dom.bgG, bgB: dom.bgB, hasBoard: false };
   }
 
   function buildIntegral(lum, x0, y0, rw, rh, W) {
@@ -192,8 +271,7 @@
   }
 
   /**
-   * Analiza cualquier imagen (foto real de museo, dibujo, PNG transparente, captura del visor 3D):
-   * Devuelve validación estructural, ROI, cuerdas trazadas, nudos por banda, colores Ascher y métricas Huánuco.
+   * Analiza cualquier imagen (foto real de museo en fondo oscuro o claro, close-up, ilustración, PNG transparente):
    */
   function analyzeImageElement(imgEl) {
     const natW = imgEl.naturalWidth || imgEl.width;
@@ -226,13 +304,14 @@
     }
     const hasAlphaBg = (alphaZeroBorder / Math.max(1, borderTotal)) > 0.35;
 
-    // 2. Detectar ROI (tablero de museo / vitrina) contiguamente
-    const roi = detectDisplayROI(lum, W, H, hasAlphaBg);
+    // 2. Detectar ROI bidireccional y color dominante real del fondo
+    const roi = detectDisplayROI(px, lum, W, H, hasAlphaBg);
     const rw = roi.x1 - roi.x0 + 1;
     const rh = roi.y1 - roi.y0 + 1;
 
-    // 3. Segmentación adaptativa de fibras dentro del ROI
+    // 3. Segmentación adaptativa de fibras + señal de contraste 1D unificada
     const fg = new Uint8Array(rw * rh);
+    const contrast = new Float32Array(rw * rh);
     let fgTotal = 0;
 
     if (hasAlphaBg) {
@@ -240,7 +319,8 @@
         const sRow = (roi.y0 + y) * W + roi.x0;
         const dRow = y * rw;
         for (let x = 0; x < rw; x++) {
-          if (px[(sRow + x) * 4 + 3] > 95) { fg[dRow + x] = 1; fgTotal++; }
+          const a = px[(sRow + x) * 4 + 3];
+          if (a > 95) { fg[dRow + x] = 1; contrast[dRow + x] = a; fgTotal++; }
         }
       }
     } else if (roi.isDarkBoard) {
@@ -253,6 +333,7 @@
         for (let x = 0; x < rw; x++) {
           const L = lum[sRow + x];
           const lm = localMean(satObj, x, y, rad, rw, rh);
+          contrast[dRow + x] = Math.max(0, L - roi.boardLum);
           if (L > globThresh || (L > lm + 18 && L > roi.boardLum + 16)) {
             fg[dRow + x] = 1;
             fgTotal++;
@@ -260,12 +341,8 @@
         }
       }
     } else {
-      let bgR = 0, bgG = 0, bgB = 0, bgN = 0;
-      for (let x = roi.x0; x <= roi.x1; x += 2) {
-        const o1 = (roi.y0 * W + x) * 4, o2 = (roi.y1 * W + x) * 4;
-        bgR += px[o1] + px[o2]; bgG += px[o1 + 1] + px[o2 + 1]; bgB += px[o1 + 2] + px[o2 + 2]; bgN += 2;
-      }
-      bgR /= Math.max(1, bgN); bgG /= Math.max(1, bgN); bgB /= Math.max(1, bgN);
+      // Fondo claro / papel / lino / mesa de museo: usar la MODA REAL del interior (bgR, bgG, bgB)!
+      const bgR = roi.bgR, bgG = roi.bgG, bgB = roi.bgB, bgL = roi.boardLum;
       const satObj = buildIntegral(lum, roi.x0, roi.y0, rw, rh, W);
       const rad = Math.max(10, Math.round(rw * 0.045));
       for (let y = 0; y < rh; y++) {
@@ -273,10 +350,12 @@
         const dRow = y * rw;
         for (let x = 0; x < rw; x++) {
           const o = (sRow + x) * 4;
-          const d = Math.hypot(px[o] - bgR, px[o + 1] - bgG, px[o + 2] - bgB);
+          const dCol = Math.hypot(px[o] - bgR, px[o + 1] - bgG, px[o + 2] - bgB);
           const L = lum[sRow + x];
           const lm = localMean(satObj, x, y, rad, rw, rh);
-          if (px[o + 3] > 95 && (d > 34 || L < lm - 22)) {
+          const cVal = dCol * 0.65 + Math.max(0, bgL - L) * 0.55;
+          contrast[dRow + x] = cVal;
+          if (px[o + 3] > 95 && (dCol > 34 || L < lm - 22)) {
             fg[dRow + x] = 1;
             fgTotal++;
           }
@@ -286,9 +365,9 @@
 
     const fgRatio = fgTotal / (rw * rh);
 
-    // 4. Detectar Cuerda Principal Horizontal (barra superior de suspensión, soporta curvatura real)
+    // 4. Detectar Cuerda Principal Horizontal (barra superior) O cortina de cuerdas entrando por el borde superior (primer plano)
     const yS0 = Math.floor(rh * 0.01), yS1 = Math.floor(rh * 0.34);
-    let bestBarY = Math.floor(rh * 0.10), bestBarScore = 0, bestBarSpan = 0;
+    let bestBarY = Math.floor(rh * 0.06), bestBarScore = 0, bestBarSpan = 0, bestBarFill = 0;
     for (let y = yS0; y <= yS1; y++) {
       let bandMinX = rw, bandMaxX = -1, coveredCols = 0;
       const ya = Math.max(0, y - 5), yb = Math.min(rh - 1, y + 5);
@@ -304,11 +383,27 @@
       const span = bandMaxX > bandMinX ? (bandMaxX - bandMinX) / rw : 0;
       const fill = coveredCols / rw;
       const sc = fill * 0.58 + span * 0.42;
-      if (sc > bestBarScore) { bestBarScore = sc; bestBarY = y; bestBarSpan = span; }
+      if (sc > bestBarScore) { bestBarScore = sc; bestBarY = y; bestBarSpan = span; bestBarFill = fill; }
     }
 
-    const bodyTopY = Math.min(Math.floor(rh * 0.40), bestBarY + Math.max(8, Math.round(rh * 0.045)));
-    const bodyBotY = Math.floor(rh * 0.96);
+    // Detectar si las cuerdas ya arrancan separadas desde el mismo borde superior (foto en primer plano / recorte sin barra)
+    let topRowRuns = 0;
+    {
+      const ro0 = Math.min(rh - 1, 2) * rw;
+      let inR = false, rStart = 0;
+      for (let x = 1; x < rw - 1; x++) {
+        if (fg[ro0 + x] && !inR) { inR = true; rStart = x; }
+        else if (!fg[ro0 + x] && inR) {
+          inR = false;
+          if ((x - rStart) >= 2 && (x - rStart) <= rw * 0.14) topRowRuns++;
+        }
+      }
+    }
+    const isTopCroppedCurtain = topRowRuns >= 5 && bestBarFill < 0.55;
+    const bodyTopY = isTopCroppedCurtain
+      ? 2
+      : Math.min(Math.floor(rh * 0.40), bestBarY + Math.max(8, Math.round(rh * 0.045)));
+    const bodyBotY = Math.floor(rh * 0.97);
     const bodyH = Math.max(24, bodyBotY - bodyTopY);
 
     // 5. Anisotropía de gradientes verticales en la zona colgante
@@ -324,57 +419,56 @@
     }
     const verticalAnisotropy = (sumGx + sumGy) > 0 ? sumGx / (sumGx + sumGy) : 0;
 
-    // 6. Extractor de candidatos de cuerda por fila:
-    // - En tablero oscuro: detección directa de crestas 1D de luminancia (separa incluso 28 cuerdas densas tocándose!).
-    // - En fondo claro/alfa: runs de primer plano + división por valles internos sin descartar bloques antes de dividir.
-    const rowLumBuf = new Float32Array(rw);
+    // 6. Extractor unificado de candidatos de cuerda por fila:
+    // - Fotos reales en tablero oscuro O fondo claro/papel/lino: crestas 1D sobre contrast[y, x] (separa cuerdas pegadas!).
+    // - PNG transparente con contornos suaves: runs de primer plano + división por valles internos.
+    const rowSigBuf = new Float32Array(rw);
     const maxSingleCordW = Math.max(22, Math.round(rw * 0.11));
 
     function extractRowCandidates(y) {
       const ro = y * rw;
       const gRow = (roi.y0 + y) * W + roi.x0;
 
-      if (roi.isDarkBoard) {
-        // Suavizado ligero [1, 2, 1]/4 para eliminar grano fotográfico preservando fibras de 2-4px
-        rowLumBuf[0] = lum[gRow];
-        rowLumBuf[rw - 1] = lum[gRow + rw - 1];
+      if (!hasAlphaBg) {
+        rowSigBuf[0] = contrast[ro];
+        rowSigBuf[rw - 1] = contrast[ro + rw - 1];
         for (let x = 1; x < rw - 1; x++) {
-          rowLumBuf[x] = (lum[gRow + x - 1] + 2 * lum[gRow + x] + lum[gRow + x + 1]) * 0.25;
+          rowSigBuf[x] = (contrast[ro + x - 1] + 2 * contrast[ro + x] + contrast[ro + x + 1]) * 0.25;
         }
         const peaks = [];
-        const minL = roi.boardLum + 34;
+        const minSig = roi.isDarkBoard ? 34 : 30;
+        const minProm = roi.isDarkBoard ? 10 : 12;
         for (let x = 2; x < rw - 2; x++) {
           if (!fg[ro + x]) continue;
-          const L = rowLumBuf[x];
-          if (L < minL) continue;
-          if (L >= rowLumBuf[x - 1] && L > rowLumBuf[x + 1]) {
-            // Prominencia local en ventana +-4px
-            let minLeft = L, minRight = L;
-            for (let k = 1; k <= 4; k++) {
-              if (x - k >= 0 && rowLumBuf[x - k] < minLeft) minLeft = rowLumBuf[x - k];
-              if (x + k < rw && rowLumBuf[x + k] < minRight) minRight = rowLumBuf[x + k];
+          const S = rowSigBuf[x];
+          if (S < minSig) continue;
+          if (S >= rowSigBuf[x - 1] && S > rowSigBuf[x + 1]) {
+            let minLeft = S, minRight = S;
+            const win = roi.isDarkBoard ? 4 : 6;
+            for (let k = 1; k <= win; k++) {
+              if (x - k >= 0 && rowSigBuf[x - k] < minLeft) minLeft = rowSigBuf[x - k];
+              if (x + k < rw && rowSigBuf[x + k] < minRight) minRight = rowSigBuf[x + k];
             }
-            const prom = L - Math.max(minLeft, minRight);
-            if (prom >= 10) {
-              // Medir semiancho hasta valle local o fin de fg
+            const prom = S - Math.max(minLeft, minRight);
+            if (prom >= minProm) {
               let s = x, e = x;
-              const halfL = roi.boardLum + (L - roi.boardLum) * 0.45;
-              while (s > 1 && fg[ro + s - 1] && rowLumBuf[s - 1] >= halfL && rowLumBuf[s - 1] <= rowLumBuf[s] + 4) {
+              const halfS = S * 0.45;
+              while (s > 1 && fg[ro + s - 1] && rowSigBuf[s - 1] >= halfS && rowSigBuf[s - 1] <= rowSigBuf[s] + 4) {
                 s--;
                 if (x - s > maxSingleCordW) break;
               }
-              while (e < rw - 2 && fg[ro + e + 1] && rowLumBuf[e + 1] >= halfL && rowLumBuf[e + 1] <= rowLumBuf[e] + 4) {
+              while (e < rw - 2 && fg[ro + e + 1] && rowSigBuf[e + 1] >= halfS && rowSigBuf[e + 1] <= rowSigBuf[e] + 4) {
                 e++;
                 if (e - x > maxSingleCordW) break;
               }
               const w = e - s + 1;
               if (w >= 2 && w <= maxSingleCordW) {
-                // Evitar picos dobles en la misma cuerda (< 3px de separación)
                 const prev = peaks[peaks.length - 1];
-                if (prev && (x - prev.mid) < 3) {
-                  if (L > prev.peakL) peaks[peaks.length - 1] = { s, e, mid: x, w, peakL: L };
+                const minSep = roi.isDarkBoard ? 3 : 5;
+                if (prev && (x - prev.mid) < minSep) {
+                  if (S > prev.peakL) peaks[peaks.length - 1] = { s, e, mid: x, w, peakL: S };
                 } else {
-                  peaks.push({ s, e, mid: x, w, peakL: L });
+                  peaks.push({ s, e, mid: x, w, peakL: S });
                 }
               }
             }
@@ -383,7 +477,7 @@
         return peaks;
       }
 
-      // Fondo claro o transparente: extraer TODOS los runs primero y luego dividir los anchos por valles
+      // PNG transparente: runs + división por valles
       const rawRuns = [];
       let x = 1;
       while (x < rw - 1) {
@@ -395,14 +489,9 @@
           if (w >= 2 && w <= rw * 0.55) rawRuns.push({ s, e, mid: (s + e) * 0.5, w });
         } else x++;
       }
-
       const out = [];
       for (const r of rawRuns) {
-        if (r.w <= maxSingleCordW) {
-          out.push(r);
-          continue;
-        }
-        // Intentar dividir bloques anchos usando claros/valles internos
+        if (r.w <= maxSingleCordW) { out.push(r); continue; }
         const splits = [r.s];
         for (let sx = r.s + 3; sx <= r.e - 3; sx++) {
           const L = lum[gRow + sx];
@@ -421,7 +510,6 @@
       return out;
     }
 
-    // Precomputar candidatos cada stepY = 2px (usando índices alineados a bodyTopY para cero bugs de paridad!)
     const stepY = 2;
     const rowCandidates = new Map();
     const rowYList = [];
@@ -430,17 +518,13 @@
       rowYList.push(y);
     }
 
-    // Medir anchura bruta de fg + gradiente vertical |Gy| alrededor de un punto trazado (para detectar nudos!)
     function measurePointFeatures(y, cx, candW) {
       const ro = y * rw;
-      const gRow = (roi.y0 + y) * W + roi.x0;
       const ix = clamp(Math.round(cx), 1, rw - 2);
-      // Ancho de fg local acotado a +-9px para no absorber vecinos lejanos
       let lf = ix, rf = ix;
-      while (lf > Math.max(0, ix - 9) && fg[ro + lf - 1]) lf--;
-      while (rf < Math.min(rw - 1, ix + 9) && fg[ro + rf + 1]) rf++;
+      while (lf > Math.max(0, ix - 11) && fg[ro + lf - 1]) lf--;
+      while (rf < Math.min(rw - 1, ix + 11) && fg[ro + rf + 1]) rf++;
       const fgW = rf - lf + 1;
-      // Gradiente vertical |Gy| en banda 3px alrededor de la cuerda
       let gySum = 0, gyCnt = 0;
       const gyRowUp = Math.max(0, roi.y0 + y - 1) * W + roi.x0;
       const gyRowDn = Math.min(H - 1, roi.y0 + y + 1) * W + roi.x0;
@@ -451,7 +535,7 @@
       }
       return {
         w: candW,
-        fgW: Math.min(fgW, Math.max(candW * 2.2, 12)),
+        fgW: Math.min(fgW, Math.max(candW * 2.4, 16)),
         gy: gyCnt ? gySum / gyCnt : 0
       };
     }
@@ -466,7 +550,7 @@
           const cands = rowCandidates.get(y);
           if (!cands) continue;
           const predX = cx + vx;
-          const maxShift = Math.max(4.2, Math.min(10, seedRun.w * 1.15));
+          const maxShift = Math.max(4.5, Math.min(11, seedRun.w * 1.25));
           let best = null, bestD = Infinity;
           for (const r of cands) {
             const d = Math.abs(r.mid - predX);
@@ -474,13 +558,12 @@
           }
           if (best) {
             const dx = best.mid - cx;
-            vx = clamp(dx * 0.42 + vx * 0.58, -2.4, 2.4);
+            vx = clamp(dx * 0.42 + vx * 0.58, -2.5, 2.5);
             cx = best.mid;
             misses = 0;
             const feat = measurePointFeatures(y, best.mid, best.w);
             pts.push({ y, x: best.mid, s: best.s, e: best.e, ...feat });
           } else {
-            // Si el pico se fusionó momentáneamente dentro de un nudo denso, seguir si el píxel sigue siendo fg!
             const pxTry = clamp(Math.round(predX), 1, rw - 2);
             const onFg = fg[y * rw + pxTry] || fg[y * rw + pxTry - 1] || fg[y * rw + pxTry + 1];
             if (onFg && misses < 7) {
@@ -504,8 +587,7 @@
       return [...up, { y: seedY, x: seedRun.mid, s: seedRun.s, e: seedRun.e, ...seedFeat }, ...down];
     }
 
-    // Sembrar en cortes donde las cuerdas cuelgan claramente separadas (alineados a rowYList!)
-    const seedFracs = [0.46, 0.34, 0.58, 0.24];
+    const seedFracs = [0.46, 0.34, 0.58, 0.22, 0.12];
     const trackedCords = [];
     const visitedMask = new Uint8Array(rw * rh);
 
@@ -521,18 +603,14 @@
 
         const yMin = pts[0].y, yMax = pts[pts.length - 1].y;
         const spanH = yMax - yMin;
-        if (spanH < bodyH * 0.28) continue;
-
-        // Exigir que nazca en el tercio superior del cuerpo (anclado a la cuerda principal o subsidiaria superior)
+        if (spanH < bodyH * 0.26) continue;
         if (yMin > bodyTopY + bodyH * 0.34) continue;
 
-        // Exigir trayectoria suave (descarta contornos quebrados de cuerpos, texto u objetos)
         let totalAbsDx = 0;
         for (let k = 1; k < pts.length; k++) totalAbsDx += Math.abs(pts[k].x - pts[k - 1].x);
         const meanSlope = totalAbsDx / Math.max(1, spanH);
         if (meanSlope > 0.45) continue;
 
-        // Evitar duplicados comprobando el tramo medio-bajo (donde las cuerdas en abanico ya se separaron)
         const ovStart = Math.floor(pts.length * 0.25);
         let overlap = 0, ovTotal = 0;
         for (let k = ovStart; k < pts.length; k++) {
@@ -542,10 +620,9 @@
         }
         if (ovTotal > 0 && overlap / ovTotal > 0.35) continue;
 
-        // Marcar trayectoria como visitada (radio estrecho en la parte media-baja para separar cuerdas a 4-5px)
         for (let k = ovStart; k < pts.length; k++) {
           const p = pts[k];
-          const rad = Math.max(1, Math.min(2, Math.floor(p.w * 0.35)));
+          const rad = Math.max(1, Math.min(3, Math.floor(p.w * 0.4)));
           const a = clamp(Math.round(p.x) - rad, 0, rw - 1);
           const b = clamp(Math.round(p.x) + rad, 0, rw - 1);
           for (let xx = a; xx <= b; xx++) visitedMask[p.y * rw + xx] = 1;
@@ -554,23 +631,21 @@
       }
     }
 
-    // Filtrar segmentos atípicamente cortos (ej. cola suelta de la cuerda principal en un borde)
     if (trackedCords.length >= 6) {
       const lens = trackedCords.map(pts => pts[pts.length - 1].y - pts[0].y);
       const medLen = median(lens);
       for (let i = trackedCords.length - 1; i >= 0; i--) {
-        if (lens[i] < medLen * 0.48) trackedCords.splice(i, 1);
+        if (lens[i] < medLen * 0.45) trackedCords.splice(i, 1);
       }
     }
 
-    // Ordenar cuerdas de izquierda a derecha por su posición en la zona media libre (evita empates por abanico superior)
     const cordMidX = pts => {
-      const a = Math.floor(pts.length * 0.35), b = Math.max(a + 1, Math.floor(pts.length * 0.72));
+      const a = Math.floor(pts.length * 0.30), b = Math.max(a + 1, Math.floor(pts.length * 0.72));
       return median(pts.slice(a, b).map(p => p.x));
     };
     trackedCords.sort((a, b) => cordMidX(a) - cordMidX(b));
 
-    // 7. Para cada cuerda: detección híbrida de nudos (ensanchamiento + textura |Gy|) y color Ascher real
+    // 7. Para cada cuerda: nudos híbridos (ensanchamiento + textura |Gy|) y color Ascher
     const detectedCords = [];
     for (let ci = 0; ci < trackedCords.length; ci++) {
       const pts = trackedCords[ci];
@@ -583,7 +658,6 @@
       const baseFgW = Math.max(2.4, median(fgWArr));
       const baseGy = Math.max(10, median(gyArr));
 
-      // Muestrear color RGB puro en el núcleo central de la cuerda (sin bordes anti-aliased del tablero oscuro)
       const rVals = [], gVals = [], bVals = [];
       const thinCord = baseW <= 5.5;
       for (const p of pts) {
@@ -600,9 +674,6 @@
         }
       }
 
-      // Señal combinada de nudo:
-      // En fotos de museo con cuerdas juntas, exigir textura vertical |Gy| real para no confundir
-      // el apiñamiento horizontal superior con nudos gigantes falsos!
       const smW = smooth1D(Float32Array.from(wArr), 2);
       const smFgW = smooth1D(Float32Array.from(fgWArr), 2);
       const smGy = smooth1D(Float32Array.from(gyArr), 2);
@@ -612,20 +683,20 @@
         const fgExc = Math.max(0, smFgW[i] / baseFgW - 1.0);
         const gyExc = Math.max(0, smGy[i] / baseGy - 1.0);
         if (roi.isDarkBoard) {
-          // Exigir pulso real de textura vertical |Gy| O ensanchamiento nítido de cresta aislada (ej. nudo largo L8 azul)
           knotSig[i] = (gyExc > 0.20 || wExc > 0.48)
             ? (0.42 * Math.min(1.6, Math.max(wExc, fgExc * 0.45)) + 0.58 * gyExc)
             : 0;
+        } else if (!hasAlphaBg) {
+          knotSig[i] = 0.55 * Math.max(wExc, fgExc * 0.75) + 0.45 * gyExc;
         } else {
           knotSig[i] = 0.75 * wExc + 0.25 * gyExc;
         }
       }
 
-      // Escanear nudos excluyendo el amarre superior (10% en fotos reales, 7% en gráficos) y la borla inferior (11%)
-      const minKnotIdx = Math.max(3, Math.floor(pts.length * (roi.isDarkBoard ? 0.14 : 0.07)));
+      const minKnotIdx = Math.max(2, Math.floor(pts.length * (roi.isDarkBoard ? 0.14 : (isTopCroppedCurtain ? 0.03 : 0.07))));
       const maxKnotIdx = Math.floor(pts.length * 0.89);
-      const hiThresh = roi.isDarkBoard ? 0.36 : 0.28;
-      const loThresh = roi.isDarkBoard ? 0.18 : 0.14;
+      const hiThresh = roi.isDarkBoard ? 0.36 : (hasAlphaBg ? 0.28 : 0.34);
+      const loThresh = roi.isDarkBoard ? 0.18 : (hasAlphaBg ? 0.14 : 0.17);
 
       const knotBulges = [];
       let inBulge = false, bStart = 0, bPeakW = 0, bPeakSig = 0;
@@ -640,7 +711,7 @@
           if (sig < loThresh || i === maxKnotIdx - 1) {
             const bEnd = i;
             const bH = pts[bEnd].y - pts[bStart].y;
-            if (bH >= Math.max(4, baseW * 0.9) && bPeakSig >= hiThresh * 1.08) {
+            if (bH >= Math.max(4, baseW * 0.85) && bPeakSig >= hiThresh * 1.06) {
               const midI = Math.floor((bStart + bEnd) / 2);
               const uPos = (pts[midI].y - yStart) / cordLen;
               knotBulges.push({
@@ -659,7 +730,6 @@
         }
       }
 
-      // Decodificar nudos por banda decimal (100s / 10s / 1s)
       let hundreds = 0, tens = 0, units = 0;
       const knotsDecoded = [];
       const unitStepH = roi.isDarkBoard ? Math.max(6.5, baseW * 2.1) : Math.max(5.5, baseW * 1.45);
@@ -689,7 +759,6 @@
 
       let colorRaw = ascherMain.code;
       let colorDesc = ascherMain.name;
-      // Detección de cuerda bicolor solo cuando el grosor permite distinguir dos hebras sin contaminación del fondo
       if (!thinCord && rVals.length > 36) {
         let spread = 0;
         for (let k = 0; k < rVals.length; k += 2) {
@@ -738,7 +807,7 @@
       });
     }
 
-    // 8. Subgrupos físicos por espaciado horizontal (en el tramo medio libre donde los grupos se ven nítidos)
+    // 8. Subgrupos físicos por espaciado horizontal
     const gaps = [];
     for (let i = 1; i < detectedCords.length; i++) {
       gaps.push(detectedCords[i].xMid - detectedCords[i - 1].xMid);
@@ -752,17 +821,19 @@
       c.group = curGroup;
     });
 
-    // 9. VALIDACIÓN ESTRUCTURAL ESTRICTA (valida fotos reales de museo + ilustraciones, rechaza ajenas con honestidad)
+    // 9. VALIDACIÓN ESTRUCTURAL ESTRICTA (fotos oscuras, fondos claros/lino, close-ups en cortina y gráficos; rechaza ajenas)
     const nCords = detectedCords.length;
     const totalKnotsDetected = detectedCords.reduce((s, c) => s + c.knots.length, 0);
     const avgLenRatio = nCords ? detectedCords.reduce((s, c) => s + c.lengthRatio, 0) / nCords : 0;
 
-    // Coherencia de anclaje superior (en un khipu real, >= 60% de las cuerdas nacen cerca del borde superior)
     const topAnchorLimit = roi.y0 + bodyTopY + bodyH * 0.16;
     const topAnchoredCount = detectedCords.filter(c => c.yStart <= topAnchorLimit).length;
     const topAnchorRatio = nCords ? topAnchoredCount / nCords : 0;
 
-    const cBar = clamp((bestBarSpan - 0.25) / 0.45, 0, 1) * (bestBarScore > 0.22 ? 1 : 0.45);
+    const croppedArrayOk = isTopCroppedCurtain && nCords >= 5 && topAnchorRatio >= 0.72 && verticalAnisotropy >= 0.60 && totalKnotsDetected >= 3;
+    const cBar = croppedArrayOk
+      ? 0.88
+      : clamp((bestBarSpan - 0.25) / 0.45, 0, 1) * (bestBarScore > 0.22 ? 1 : 0.45);
     const cCords = nCords >= 4 ? clamp((nCords - 2) / 6, 0.48, 1) : (nCords === 3 ? 0.36 : 0);
     const cVert = clamp((verticalAnisotropy - 0.50) / 0.18, 0, 1);
     const cKnots = totalKnotsDetected >= 2 ? clamp(totalKnotsDetected / Math.max(3, nCords * 0.55), 0.35, 1) : 0;
@@ -771,14 +842,11 @@
 
     let confidence = Math.round(100 * (0.22 * cBar + 0.30 * cCords + 0.16 * cVert + 0.14 * cKnots + 0.10 * cAnchor + 0.08 * cClean));
     const isKhipu = nCords >= 3 && cBar >= 0.35 && cVert >= 0.25 && cAnchor >= 0.35 && cClean >= 0.5 && confidence >= 54;
-    if (!isKhipu) {
-      // Si falla alguna compuerta morfológica obligatoria, la confianza nunca puede reportar un falso valor alto
-      confidence = Math.min(confidence, 44);
-    }
+    if (!isKhipu) confidence = Math.min(confidence, 44);
 
     const checks = [
-      { label: roi.hasBoard ? 'Soporte/tablero de museo aislado (ROI)' : 'Separación figura / fondo legible', ok: cClean >= 0.5, val: roi.hasBoard ? `ROI ${rw}×${rh}px` : `${Math.round(fgRatio * 100)}% área` },
-      { label: 'Cuerda principal superior (barra de suspensión)', ok: cBar >= 0.35, val: `${Math.round(bestBarSpan * 100)}% ancho` },
+      { label: roi.hasBoard ? 'Soporte/lámina aislado automáticamente (ROI)' : 'Separación figura / fondo legible', ok: cClean >= 0.5, val: roi.hasBoard ? `ROI ${rw}×${rh}px (${Math.round(fgRatio * 100)}%)` : `${Math.round(fgRatio * 100)}% área` },
+      { label: croppedArrayOk ? 'Cortina superior de cuerdas (primer plano)' : 'Cuerda principal superior (barra de suspensión)', ok: cBar >= 0.35, val: croppedArrayOk ? `${topAnchoredCount} fibras en borde sup.` : `${Math.round(bestBarSpan * 100)}% ancho` },
       { label: 'Cuerdas colgantes ancladas arriba (≥ 3)', ok: nCords >= 3 && cAnchor >= 0.35, val: `${nCords} cuerdas (${Math.round(topAnchorRatio * 100)}% sup.)` },
       { label: 'Orientación vertical predominante de fibras', ok: cVert >= 0.25, val: `${Math.round(verticalAnisotropy * 100)}% vertical` },
       { label: 'Nudos / abultamientos sobre las cuerdas', ok: totalKnotsDetected >= 2, val: `${totalKnotsDetected} nodos` }
@@ -831,12 +899,12 @@
       confidence,
       checks,
       roi,
-      engineVersion: 'CV v3 (Ridge + ROI)',
+      engineVersion: 'CV v4 (Moda RGB + Auto-ROI + Crestas)',
       width: W,
       height: H,
       natW,
       natH,
-      barY: roi.y0 + bestBarY,
+      barY: roi.y0 + (isTopCroppedCurtain ? 4 : bestBarY),
       bodyTopY: roi.y0 + bodyTopY,
       bodyBotY: roi.y0 + bodyBotY,
       cords: detectedCords,
@@ -920,10 +988,9 @@
     });
     ctx.setLineDash([]);
 
-    // Trayectorias reales + etiquetas limpias (si hay > 16 cuerdas, escalonamos en 3 niveles para no solapar)
     const dense = analysis.cords.length > 16;
     analysis.cords.forEach((c, idx) => {
-      ctx.strokeStyle = 'rgba(82, 183, 136, 0.78)';
+      ctx.strokeStyle = 'rgba(82, 183, 136, 0.82)';
       ctx.lineWidth = dense ? 1.2 : 1.7;
       ctx.beginPath();
       if (c.pathPts && c.pathPts.length >= 2) {

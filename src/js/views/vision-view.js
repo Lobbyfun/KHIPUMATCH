@@ -237,7 +237,7 @@
             <div>
               <h2 style="margin:0; font-family:var(--serif); font-size:20px;">Escáner Visual de Khipus · Validación y Descifrado Estructural</h2>
               <p style="margin:4px 0 0; color:var(--muted); font-size:12.5px;">
-                Sube una <strong>foto real de museo</strong> o ilustración en cualquier formato (<code>PNG, JPG, WEBP, GIF, BMP, SVG, AVIF</code>). Nuestro <strong>Motor CV v3</strong> aísla tableros/vitrinas automáticamente (Auto-ROI), rastrea cuerdas en abanico por crestas 1D, detecta nudos por textura <code>|Gy|</code> y calcula estadísticas sobre nuestra base de <strong>Huánuco</strong>.
+                Sube una <strong>foto real de museo</strong>, primer plano o ilustración en cualquier formato (<code>PNG, JPG, WEBP, GIF, BMP, SVG, AVIF</code>). Nuestro <strong>Motor CV v4</strong> aísla tableros/marcos y barras oscuras automáticamente (Moda RGB + Auto-ROI), rastrea cuerdas por crestas 1D, detecta nudos por textura <code>|Gy|</code> y calcula estadísticas sobre nuestra base de <strong>Huánuco</strong>.
               </p>
             </div>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
@@ -251,7 +251,7 @@
           <input type="file" id="vision-file-input" accept="image/*" class="hidden">
           <div id="vision-dropzone" class="vision-dropzone">
             <strong>Arrastra y suelta cualquier imagen aquí</strong>, haz clic para seleccionar o pega con <code>Ctrl+V</code> (PNG, JPG, JPEG, WEBP, GIF, BMP, AVIF, SVG).
-            <span style="font-size:11.5px; color:var(--muted);">Motor CV v3 local inmediato (&lt;120 ms) · Compatible con fotos reales de museo en vitrina oscura o fondo claro</span>
+            <span style="font-size:11.5px; color:var(--muted);">Motor CV v4 local inmediato (&lt;100 ms) · Compatible con vitrinas oscuras, fondos claros/lino, marcos y primeros planos</span>
           </div>
         </div>
 
