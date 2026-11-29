@@ -41,10 +41,15 @@ Plataforma web científica de análisis arqueológico, validación estadística 
 
 ```text
 KHIPUMATCH/
-├── index.html                           # Punto de entrada SPA (cero frameworks, carga defer)
-├── package.json                         # Scripts estándar: npm start, npm test, npm run check
+├── index.html                           # Punto de entrada SPA (carga cifrada vía dist/loader.js)
+├── package.json                         # Scripts: npm start, npm test, npm run check, build:secure
 ├── .nojekyll                            # Despliegue estático directo en GitHub Pages
 ├── .github/workflows/ci.yml             # Integración continua automática (GitHub Actions)
+├── dist/
+│   ├── loader.js                        # Puerta SHA-256 + descifrador AES-256-GCM en RAM
+│   └── app.enc                          # Bundle de producción cifrado (PBKDF2 200k + AES-256-GCM)
+├── scripts/
+│   └── build-secure.js                  # Empaquetador criptográfico y eliminador léxico de comentarios
 ├── src/
 │   ├── css/styles.css                   # Sistema de diseño claro/oscuro y vitrina museo
 │   └── js/
@@ -91,7 +96,26 @@ Sin dependencias externas (`0` paquetes `npm` requeridos, solo Node.js nativo):
 # 1. Ejecutar la suite completa de pruebas e invariancia estadística
 npm test
 
-# 2. Levantar el servidor local con compresión Brotli/Gzip
+# 2. Recompilar el bundle cifrado de producción (dist/app.enc) tras cambios en src/
+npm run build:secure
+
+# 3. Levantar el servidor local con compresión Brotli/Gzip
 npm start
 # Abrir en el navegador: http://127.0.0.1:8080/
 ```
+
+---
+
+## Declaración de Uso de Inteligencia Artificial
+
+En cumplimiento con los principios de transparencia científica de la **Hackatón Global del Quipu 2026**, declaramos explícitamente cómo se utilizó la Inteligencia Artificial en el desarrollo de **KHIPUMATCH**:
+
+1. **Desarrollo asistido por IA (ingeniería de software y documentación):**
+   - Se empleó un asistente de IA generativa (**Google Antigravity / Gemini**) como copiloto de programación para acelerar la implementación modular de la interfaz web, optimización de rendimiento (`Float64Array`/`Int32Array`), motor de renderizado Canvas 2D, pruebas automatizadas (`tests/run-tests.js`), empaquetado cifrado (`AES-256-GCM`), redacción de documentación y generación de recursos gráficos de identidad visual (emblema de 9 cuerdas e ilustración del Quipukamayoc).
+2. **Integración opcional en el Escáner Visual (`Gemini 2.5 Flash Vision`):**
+   - El análisis de imágenes funciona **100% de forma determinista y local** en el navegador mediante nuestro **Motor CV v3** (Auto-ROI, imagen integral y rastreo de crestas 1D, sin llamar a ningún modelo de IA).
+   - De manera estrictamente **opcional** y bajo activación manual del usuario (con su propia API Key en memoria RAM), la pestaña *Escáner Visual* permite solicitar una segunda opinión etnohistórica a **Gemini 2.5 Flash**.
+3. **Cero intervención de IA en los cálculos arqueológicos ni en el ranking (100% determinista y auditable):**
+   - Todos los puntajes del **Top 5**, el desempate **`#5 vs #6`**, el tratamiento estricto de valores faltantes (`NULL ≠ 0`, cero imputación) y las **1,000 permutaciones Monte Carlo** se calculan exclusivamente mediante fórmulas matemáticas explícitas y semillas reproducibles (`20261127`), verificables de forma independiente en [src/js/core/khipu-matcher.js](src/js/core/khipu-matcher.js), [tests/run-tests.js](tests/run-tests.js) y [notebooks/validacion_khipumatch.ipynb](notebooks/validacion_khipumatch.ipynb).
+   - Ningún dato del corpus del **Open Khipu Repository (`quipus_hackathon.csv`)** ni del modelo de **Huánuco (`huanuco-QU10001.csv`)** fue generado, alterado o imputado por modelos de IA.
+
