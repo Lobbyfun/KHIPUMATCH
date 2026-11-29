@@ -5,6 +5,7 @@
   "private": true,
   "scripts": {
     "start": "node server/abrir_visor.js",
+    "build:secure": "node scripts/build-secure.js",
     "test": "node tests/run-tests.js",
     "check": "node tests/run-tests.js --syntax-only"
   },

@@ -5,8 +5,10 @@
 'use strict';
 
 const assert = require('assert');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
 const { execFileSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -142,6 +144,39 @@ test('API Motor de Visión CV v3 y clasificación cromática Ascher invariante a
   assert.ok(['W', 'WB', 'AB'].includes(white.code), `Blanco detectado como ${white.code}`);
   assert.ok(['BL', 'BS', 'BD'].includes(blue.code), `Azul detectado como ${blue.code}`);
   assert.ok(['GG', 'GN', 'LG'].includes(green.code), `Verde detectado como ${green.code}`);
+});
+
+// 7. Cifrado real AES-256-GCM (dist/app.enc) y aislamiento de index.html
+test('Cifrado AES-256-GCM (dist/app.enc), rechazo de clave errónea y cero exposición de src/js en index.html', () => {
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  assert.ok(!html.includes('src="src/js/'), 'index.html no debe exponer scripts directos de src/js/');
+  assert.ok(html.includes('src="dist/loader.js"'), 'index.html debe cargar dist/loader.js');
+
+  const raw = fs.readFileSync(path.join(ROOT, 'dist', 'app.enc'));
+  assert.strictEqual(raw.subarray(0, 4).toString('ascii'), 'KME1', 'Encabezado KME1 requerido');
+  const iters = raw.readUInt32BE(4);
+  assert.ok(iters >= 100000, 'PBKDF2 debe usar >= 100,000 iteraciones');
+  const salt = raw.subarray(8, 24);
+  const iv = raw.subarray(24, 36);
+  const ciphertext = raw.subarray(36, raw.length - 16);
+  const tag = raw.subarray(raw.length - 16);
+
+  // Contraseña incorrecta debe fallar autenticación GCM
+  const badKey = crypto.pbkdf2Sync(Buffer.from('CLAVE_INCORRECTA'), salt, iters, 32, 'sha256');
+  assert.throws(() => {
+    const dc = crypto.createDecipheriv('aes-256-gcm', badKey, iv);
+    dc.setAuthTag(tag);
+    Buffer.concat([dc.update(ciphertext), dc.final()]);
+  }, 'Una clave incorrecta debe ser rechazada por AES-256-GCM');
+
+  // Contraseña correcta descifra código limpio, sin comentarios y sintácticamente válido en V8
+  const goodKey = crypto.pbkdf2Sync(Buffer.from(process.env.KHIPU_PASS || 'KHIPUMATCH2026'), salt, iters, 32, 'sha256');
+  const dc = crypto.createDecipheriv('aes-256-gcm', goodKey, iv);
+  dc.setAuthTag(tag);
+  const plain = Buffer.concat([dc.update(ciphertext), dc.final()]).toString('utf8');
+  assert.ok(plain.length > 150000, 'El bundle descifrado debe contener la aplicación completa');
+  assert.ok(!plain.includes('Motor KhipuMatch multi-modelo'), 'Los comentarios internos deben estar eliminados');
+  new vm.Script(plain, { filename: 'decrypted-app.js' });
 });
 
 console.log(`\n✓ TODAS LAS PRUEBAS SUPERADAS (${passed}/${passed}) — 0 regresiones.`);
