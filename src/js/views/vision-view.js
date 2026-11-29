@@ -34,6 +34,11 @@
       lines.push(
         `<strong>Patrón Cromático Ascher:</strong> se clasificaron <strong>${a.uniqColors.length} códigos cromáticos</strong> (${a.uniqColors.slice(0, 8).join(', ')}) con una tasa de alternancia <code>R = ${a.rAlt}</code> (referencia Huánuco: <code>0.593</code>)${a.hasBicolor ? ' y presencia de <strong>cuerdas bicolores torcidas (:)</strong>, marcador estructural típico de encabezados o cierres en el sistema Ascher' : ''}.`
       );
+      if (a.roi && a.roi.isDarkBoard) {
+        lines.push(
+          `<strong>Regla Arqueológica de Remate (Ascher/OKR):</strong> los pequeños nudos terminales de tope en el 20% inferior de cada cuerda (que evitan que la fibra se deshilache) se excluyen automáticamente del conteo decimal de unidades (<code>1s</code>).`
+        );
+      }
       return lines;
     }
 

@@ -693,10 +693,13 @@
         }
       }
 
+      // Zona de exclusión arqueológica (Ascher/OKR):
+      // En fotos reales de khipus (tablero oscuro), el 20% inferior corresponde al nudo de remate terminal
+      // (tope anti-deshilachado) y borla — NO son nudos numéricos de unidades (1s)!
       const minKnotIdx = Math.max(2, Math.floor(pts.length * (roi.isDarkBoard ? 0.14 : (isTopCroppedCurtain ? 0.03 : 0.07))));
-      const maxKnotIdx = Math.floor(pts.length * 0.89);
-      const hiThresh = roi.isDarkBoard ? 0.36 : (hasAlphaBg ? 0.28 : 0.34);
-      const loThresh = roi.isDarkBoard ? 0.18 : (hasAlphaBg ? 0.14 : 0.17);
+      const maxKnotIdx = Math.floor(pts.length * (roi.isDarkBoard ? 0.80 : 0.88));
+      const hiThresh = roi.isDarkBoard ? 0.38 : (hasAlphaBg ? 0.28 : 0.34);
+      const loThresh = roi.isDarkBoard ? 0.19 : (hasAlphaBg ? 0.14 : 0.17);
 
       const knotBulges = [];
       let inBulge = false, bStart = 0, bPeakW = 0, bPeakSig = 0;
@@ -711,9 +714,13 @@
           if (sig < loThresh || i === maxKnotIdx - 1) {
             const bEnd = i;
             const bH = pts[bEnd].y - pts[bStart].y;
-            if (bH >= Math.max(4, baseW * 0.85) && bPeakSig >= hiThresh * 1.06) {
-              const midI = Math.floor((bStart + bEnd) / 2);
-              const uPos = (pts[midI].y - yStart) / cordLen;
+            const midI = Math.floor((bStart + bEnd) / 2);
+            const uPos = (pts[midI].y - yStart) / cordLen;
+            // En banda inferior (1s reales en fotos de museo), exigir volumen real para descartar remates pequeños
+            const minH = (roi.isDarkBoard && uPos >= 0.58)
+              ? Math.max(8, baseW * 2.2)
+              : Math.max(4, baseW * 0.9);
+            if (bH >= minH && bPeakSig >= hiThresh * 1.06) {
               knotBulges.push({
                 yTop: roi.y0 + pts[bStart].y,
                 yBot: roi.y0 + pts[bEnd].y,
@@ -733,12 +740,14 @@
       let hundreds = 0, tens = 0, units = 0;
       const knotsDecoded = [];
       const unitStepH = roi.isDarkBoard ? Math.max(6.5, baseW * 2.1) : Math.max(5.5, baseW * 1.45);
+      const u100Max = roi.isDarkBoard ? 0.34 : 0.36;
+      const u10Max = roi.isDarkBoard ? 0.58 : 0.68;
       for (const kb of knotBulges) {
-        if (kb.u < 0.36) {
+        if (kb.u < u100Max) {
           const estCount = clamp(Math.round(kb.height / unitStepH), 1, 9);
           hundreds = Math.min(9, hundreds + estCount);
           knotsDecoded.push({ ...kb, band: '100s', kind: estCount >= 2 ? `S×${estCount}` : 'S', count: estCount, val: estCount * 100 });
-        } else if (kb.u < 0.68) {
+        } else if (kb.u < u10Max) {
           const estCount = clamp(Math.round(kb.height / (unitStepH * 0.92)), 1, 9);
           tens = Math.min(9, tens + estCount);
           knotsDecoded.push({ ...kb, band: '10s', kind: estCount >= 2 ? `S×${estCount}` : 'S', count: estCount, val: estCount * 10 });
@@ -974,10 +983,14 @@
     ctx.fillText('CUERDA PRINCIPAL', xL + 8, Math.max(15, analysis.barY - 8));
 
     const bodyH = analysis.bodyBotY - analysis.bodyTopY;
+    const isDarkMuseum = !!(r && r.isDarkBoard);
+    const bandLines = isDarkMuseum
+      ? [['100s', 0.22], ['10s', 0.44], ['1s', 0.68]]
+      : [['100s', 0.22], ['10s', 0.52], ['1s', 0.78]];
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
     ctx.setLineDash([3, 5]);
     ctx.lineWidth = 1;
-    [['100s', 0.22], ['10s', 0.52], ['1s', 0.78]].forEach(([lbl, u]) => {
+    bandLines.forEach(([lbl, u]) => {
       const y = analysis.bodyTopY + bodyH * u;
       ctx.beginPath(); ctx.moveTo(xL, y); ctx.lineTo(xR, y); ctx.stroke();
       ctx.fillStyle = 'rgba(20,14,10,0.78)';
@@ -986,6 +999,16 @@
       ctx.font = '700 8.5px ui-monospace, monospace';
       ctx.fillText(lbl, xL + 3, y - 2);
     });
+    if (isDarkMuseum) {
+      const yRem = analysis.bodyTopY + bodyH * 0.80;
+      ctx.strokeStyle = 'rgba(224, 122, 95, 0.45)';
+      ctx.beginPath(); ctx.moveTo(xL, yRem); ctx.lineTo(xR, yRem); ctx.stroke();
+      ctx.fillStyle = 'rgba(20,14,10,0.82)';
+      ctx.fillRect(xL, yRem - 11, 108, 12);
+      ctx.fillStyle = '#ff9e82';
+      ctx.font = '700 8px ui-monospace, monospace';
+      ctx.fillText('REMATE (no cuenta)', xL + 3, yRem - 2);
+    }
     ctx.setLineDash([]);
 
     const dense = analysis.cords.length > 16;
