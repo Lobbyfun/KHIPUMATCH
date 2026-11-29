@@ -1,0 +1,20 @@
+{
+  "name": "khipumatch",
+  "version": "2.0.0",
+  "description": "Plataforma de inteligencia estadística, visor 3D volumétrico y visión computacional para el Quipu de Huánuco (Hackatón Global del Quipu 2026).",
+  "private": true,
+  "scripts": {
+    "start": "node server/abrir_visor.js",
+    "test": "node tests/run-tests.js",
+    "check": "node tests/run-tests.js --syntax-only"
+  },
+  "keywords": [
+    "khipu",
+    "quipu",
+    "huanuco",
+    "monte-carlo",
+    "computer-vision",
+    "hackathon-2026"
+  ],
+  "license": "MIT"
+}

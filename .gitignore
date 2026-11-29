@@ -4,7 +4,8 @@ Thumbs.db
 desktop.ini
 *.log
 
-# Dependencias opcionales / temporales
+# Dependencias opcionales / temporales y multimedia pesada local
 node_modules/
 .env
 .env.*
+*.mp4
