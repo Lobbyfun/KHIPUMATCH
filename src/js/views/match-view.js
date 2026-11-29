@@ -175,6 +175,191 @@
     return { n, liveGe };
   }
 
+  // Punto III (Validación a nivel corpus): Coincidencias en orden original vs. 1,000 mezclas aleatorias
+  function computeCorpusShuffleStats(allItems, ruleKey) {
+    const nPerms = allItems[0]?.mcScores?.length || 1000;
+    const shufCounts = new Uint16Array(nPerms);
+    let origCount = 0;
+
+    if (ruleKey === 'p95') {
+      for (const it of allItems) {
+        if (it.score >= it.mcP95) origCount++;
+      }
+      for (let k = 0; k < nPerms; k++) {
+        let c = 0;
+        for (const it of allItems) {
+          if (it.mcScores && it.mcScores[k] >= it.mcP95) c++;
+        }
+        shufCounts[k] = c;
+      }
+    } else {
+      const thr = Number(ruleKey) || 70;
+      for (const it of allItems) {
+        if (it.score >= thr) origCount++;
+      }
+      for (let k = 0; k < nPerms; k++) {
+        let c = 0;
+        for (const it of allItems) {
+          if (it.mcScores && it.mcScores[k] >= thr) c++;
+        }
+        shufCounts[k] = c;
+      }
+    }
+
+    let sum = 0, maxC = 0, minC = Infinity, ge = 0;
+    for (let k = 0; k < nPerms; k++) {
+      const v = shufCounts[k];
+      sum += v;
+      if (v > maxC) maxC = v;
+      if (v < minC) minC = v;
+      if (v >= origCount) ge++;
+    }
+    const mean = sum / nPerms;
+    const ratio = mean > 0 ? origCount / mean : 0;
+    const pVal = (ge + 1) / (nPerms + 1);
+    return { origCount, shufCounts, mean, minC, maxC, ge, nPerms, ratio, pVal };
+  }
+
+  function drawCorpusShuffleChart(canvas, stats, ruleLabel) {
+    if (!canvas || !stats) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const W = canvas.clientWidth || 720;
+    const H = 220;
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    canvas.style.height = `${H}px`;
+
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const isDark = document.documentElement.dataset.theme === 'dark';
+    const bg = isDark ? '#15171b' : '#fbf9f4';
+    const ink = isDark ? '#ece9e2' : '#1b1714';
+    const muted = isDark ? '#9a9790' : '#6b6358';
+    const grid = isDark ? 'rgba(255,255,255,0.07)' : 'rgba(23,21,18,0.08)';
+
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // Panel Izquierdo (32%): Barras directas Orden Original vs Promedio al Mezclar
+    const splitX = Math.round(W * 0.33);
+    const padT = 30, padB = 34;
+    const plotH = H - padT - padB;
+    const maxBarVal = Math.max(1, stats.origCount, stats.mean, stats.maxC * 0.65) * 1.18;
+
+    ctx.strokeStyle = grid;
+    ctx.beginPath();
+    ctx.moveTo(splitX, 12);
+    ctx.lineTo(splitX, H - 12);
+    ctx.stroke();
+
+    const bars = [
+      { lbl: 'Orden original', val: stats.origCount, col: '#2d9d6a' },
+      { lbl: 'Mezclado (prom.)', val: stats.mean, col: isDark ? '#6ca6d9' : '#3d6d99' }
+    ];
+    const barAreaW = splitX - 36;
+    const bw = Math.min(64, barAreaW * 0.32);
+    bars.forEach((b, i) => {
+      const cx = 18 + barAreaW * (i === 0 ? 0.28 : 0.74);
+      const bh = (b.val / maxBarVal) * plotH;
+      const by = padT + plotH - bh;
+      ctx.fillStyle = b.col;
+      ctx.beginPath();
+      ctx.roundRect(cx - bw * 0.5, by, bw, Math.max(3, bh), [5, 5, 0, 0]);
+      ctx.fill();
+      ctx.fillStyle = ink;
+      ctx.font = '800 13px ui-monospace, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(i === 0 ? String(b.val) : b.val.toFixed(1), cx, by - 7);
+      ctx.fillStyle = muted;
+      ctx.font = '600 10.5px system-ui, sans-serif';
+      ctx.fillText(b.lbl, cx, H - 14);
+    });
+
+    // Panel Derecho (67%): Distribución de coincidencias en las 1,000 mezclas vs línea de Orden Original
+    const rL = splitX + 42, rR = W - 20;
+    const rW = Math.max(120, rR - rL);
+    const minX = Math.max(0, Math.min(stats.minC, stats.origCount) - 1);
+    const maxX = Math.max(minX + 4, stats.maxC, stats.origCount) + 1;
+    const span = maxX - minX;
+    const freq = new Map();
+    let maxF = 1;
+    for (let i = 0; i < stats.shufCounts.length; i++) {
+      const v = stats.shufCounts[i];
+      const nv = (freq.get(v) || 0) + 1;
+      freq.set(v, nv);
+      if (nv > maxF) maxF = nv;
+    }
+
+    const toX = v => rL + ((v - minX) / span) * rW;
+    ctx.strokeStyle = grid;
+    for (let t = 0; t <= 3; t++) {
+      const y = padT + plotH * (1 - t / 3);
+      ctx.beginPath(); ctx.moveTo(rL, y); ctx.lineTo(rR, y); ctx.stroke();
+    }
+
+    const colW = Math.max(3, Math.min(18, (rW / Math.max(1, span)) * 0.78));
+    for (const [val, cnt] of freq.entries()) {
+      const x = toX(val);
+      const bh = (cnt / maxF) * plotH;
+      const by = padT + plotH - bh;
+      ctx.fillStyle = val >= stats.origCount
+        ? 'rgba(224, 122, 95, 0.85)'
+        : (isDark ? 'rgba(124, 196, 250, 0.50)' : 'rgba(61, 109, 153, 0.45)');
+      ctx.beginPath();
+      ctx.roundRect(x - colW * 0.5, by, colW, Math.max(2, bh), [2, 2, 0, 0]);
+      ctx.fill();
+    }
+
+    // Eje X
+    ctx.strokeStyle = isDark ? 'rgba(255,255,255,0.2)' : 'rgba(23,21,18,0.25)';
+    ctx.beginPath(); ctx.moveTo(rL, padT + plotH); ctx.lineTo(rR, padT + plotH); ctx.stroke();
+    const stepTick = Math.max(1, Math.ceil(span / 8));
+    ctx.fillStyle = muted;
+    ctx.font = '600 10px ui-monospace, monospace';
+    ctx.textAlign = 'center';
+    for (let v = minX; v <= maxX; v += stepTick) {
+      ctx.fillText(String(v), toX(v), padT + plotH + 14);
+    }
+    ctx.fillText(`N.º de coincidencias en el corpus (${ruleLabel}) tras mezclar cuerdas 1,000 veces`, rL + rW * 0.5, H - 4);
+
+    // Línea vertical brillante del ORDEN ORIGINAL
+    const xOrig = toX(stats.origCount);
+    ctx.save();
+    ctx.strokeStyle = '#2d9d6a';
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(xOrig, padT - 4); ctx.lineTo(xOrig, padT + plotH); ctx.stroke();
+    const tag = `ORIGINAL: ${stats.origCount} (${stats.ratio.toFixed(2)}× azar)`;
+    ctx.font = '800 10.5px ui-monospace, monospace';
+    const tw = ctx.measureText(tag).width + 14;
+    const tx = Math.min(rR - tw, Math.max(rL, xOrig - tw * 0.5));
+    ctx.fillStyle = '#2d9d6a';
+    ctx.beginPath(); ctx.roundRect(tx, 5, tw, 19, 5); ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.textAlign = 'center';
+    ctx.fillText(tag, tx + tw * 0.5, 18);
+    ctx.restore();
+  }
+
+  function buildDuelNarrative(a, b, rankA, rankB) {
+    const dTot = a.score - b.score;
+    const dNum = a.num - b.num;
+    const dPhys = a.phys - b.phys;
+    const dCol = a.col - b.col;
+    const pillars = [
+      { name: 'Arquitectura Numérica (45%)', d: dNum, extra: `bipartición ${a.dualRatio}% vs ${b.dualRatio}% y cierre ${a.pClose}% vs ${b.pClose}%` },
+      { name: 'Estructura Física / Posicional (45%)', d: dPhys, extra: `${a.nGroups} subgrupos físicos frente a ${b.nGroups} en ${b.qu} (ref. Huánuco: 6)` },
+      { name: 'Patrón Cromático Ascher (10%)', d: dCol, extra: `alternancia y paleta Ascher (${a.col.toFixed(2)} vs ${b.col.toFixed(2)})` }
+    ];
+    const winners = pillars.filter(p => p.d > 0.05).sort((x, y) => y.d - x.d);
+    const losers = pillars.filter(p => p.d < -0.05).sort((x, y) => x.d - y.d);
+    const dec = winners[0] || pillars[0];
+    const advTxt = losers.length
+      ? `Aunque <strong>#${rankB} ${esc(b.qu)}</strong> obtuvo ventaja en ${losers.map(p => `${p.name} (<code>${Math.abs(p.d).toFixed(2)} pts</code>)`).join(' y ')}, `
+      : `<strong>#${rankA} ${esc(a.qu)}</strong> lideró en todos los componentes clave y `;
+    return `${advTxt}<strong>#${rankA} ${esc(a.qu)}</strong> aseguró el puesto #${rankA} por <code>+${dTot.toFixed(2)} pts</code> gracias a la evidencia decisiva en <strong>${dec.name}</strong> (<code>+${dec.d.toFixed(2)} pts</code>: ${dec.extra}). Ninguno trató valores vacíos como cero (integridad real: <code>${a.integrity}%</code> vs <code>${b.integrity}%</code>).`;
+  }
+
   function exportMonteCarloCSV(report) {
     const headers = [
       'rank', 'codigo_qu', 'codigo_kh', 'alias', 'n_cuerdas', 'integridad_pct',
@@ -221,6 +406,8 @@
     let wallDark = true;          // Vitrina Museo oscura por defecto en la comparativa
     let showAllAuditable = false;
     let selectedMcQu = null;
+    let duelStartIdx = 4; // Por defecto: #5 vs #6 (requisito directo Punto II de la demo)
+    let corpusRule = '70'; // 'p95' | '70' | '65' | '60'
     let mcAnimId = 0;
 
     function getBand() {
@@ -271,6 +458,21 @@
       const mcItem = r.all.find(x => x.qu === selectedMcQu) || r.top5[0] || r.all[0];
       const baseList = showAllAuditable ? r.all : r.validated;
       const list = baseList.slice(0, tableLimit);
+
+      // Candidatos para Duelo #5 vs #6 (o par adyacente seleccionado)
+      const duelSource = r.validated.length >= 6 ? r.validated : r.all;
+      const safeDuelIdx = Math.max(0, Math.min(duelSource.length - 2, duelStartIdx));
+      const duelA = duelSource[safeDuelIdx] || null;
+      const duelB = duelSource[safeDuelIdx + 1] || null;
+
+      // Estadísticas globales del corpus: Orden Original vs. 1,000 Mezclas Aleatorias
+      const CORPUS_RULE_LABELS = {
+        p95: 'Significativos por orden (> P95)',
+        '70': 'Puntaje ≥ 70',
+        '65': 'Puntaje ≥ 65',
+        '60': 'Puntaje ≥ 60'
+      };
+      const corpusShuffle = computeCorpusShuffleStats(r.all, corpusRule);
 
       container.innerHTML = `
         <div class="match-hero panel">
@@ -435,6 +637,30 @@
               </span>
             </div>
           </div>
+
+          <!-- Punto III: Gráfico global a nivel corpus — Coincidencias en Orden Original vs. 1,000 Mezclas -->
+          <div class="corpus-shuffle-box">
+            <div class="corpus-shuffle-head">
+              <div>
+                <h4 style="margin:0; font-size:14.5px; font-family:var(--serif);">Validación Global del Corpus · Coincidencias en Orden Original vs. Cuerdas Mezcladas (${r.auditableCount} fichas × 1,000 mezclas)</h4>
+                <p style="margin:2px 0 0; font-size:11.5px; color:var(--muted);">
+                  Aplicamos la misma regla al <strong>orden original</strong> y a cada una de las <strong>1,000 mezclas</strong> dentro de cada ficha. Notebook reproducible en <code>notebooks/validacion_khipumatch.ipynb</code>.
+                </p>
+              </div>
+              <div class="corpus-rule-pills">
+                ${Object.entries(CORPUS_RULE_LABELS).map(([k, lbl]) => `
+                  <button type="button" class="rule-pill ${corpusRule === k ? 'active' : ''}" data-crule="${esc(k)}">${esc(lbl)}</button>
+                `).join('')}
+              </div>
+            </div>
+            <div class="corpus-shuffle-kpis">
+              <span>Orden Original: <strong style="color:var(--ok);">${corpusShuffle.origCount} coincidencias</strong></span>
+              <span>Promedio al Mezclar (1,000×): <strong>${corpusShuffle.mean.toFixed(2)}</strong> (rango ${corpusShuffle.minC}–${corpusShuffle.maxC})</span>
+              <span>Razón Original / Azar: <strong>${corpusShuffle.ratio.toFixed(2)}×</strong></span>
+              <span>p-value global del corpus: <strong>${corpusShuffle.pVal.toFixed(4)}</strong></span>
+            </div>
+            <canvas id="mc-corpus-canvas" aria-label="Gráfico global de coincidencias en orden original frente a mezclas aleatorias"></canvas>
+          </div>
         </section>
 
         <div class="top5-grid">
@@ -510,6 +736,72 @@
               </article>`;
           }).join('')}
         </div>
+
+        ${duelA && duelB ? (() => {
+          const rA = safeDuelIdx + 1, rB = safeDuelIdx + 2;
+          const fmtDelta = (v, unit = '') => {
+            const s = v > 0 ? `+${v.toFixed(2)}${unit}` : `${v.toFixed(2)}${unit}`;
+            const cls = v > 0.05 ? 'pos' : (v < -0.05 ? 'neg' : 'neu');
+            return `<span class="duel-delta ${cls}">${s}</span>`;
+          };
+          const rowsDuel = [
+            ['Puntaje Final (0–100)', duelA.score.toFixed(2), duelB.score.toFixed(2), fmtDelta(duelA.score - duelB.score)],
+            ['Arquitectura Numérica (45%)', duelA.num.toFixed(2), duelB.num.toFixed(2), fmtDelta(duelA.num - duelB.num)],
+            ['Estructura Física / Posicional (45%)', duelA.phys.toFixed(2), duelB.phys.toFixed(2), fmtDelta(duelA.phys - duelB.phys)],
+            ['Patrón Cromático Ascher (10%)', duelA.col.toFixed(2), duelB.col.toFixed(2), fmtDelta(duelA.col - duelB.col)],
+            ['Bipartición (ref. 51.55%) / Cierre (ref. 25.77%)', `${duelA.dualRatio}% / ${duelA.pClose}%`, `${duelB.dualRatio}% / ${duelB.pClose}%`, `<span class="duel-delta neu">${duelA.nGroups}g vs ${duelB.nGroups}g</span>`],
+            ['Integridad real (sin imputar vacíos como 0)', `${duelA.integrity}% (${duelA.n}c)`, `${duelB.integrity}% (${duelB.n}c)`, fmtDelta(duelA.integrity - duelB.integrity, '%')],
+            ['Validación Monte Carlo (1,000 mezclas)', `p=${duelA.pValue.toFixed(4)} (${duelA.zScore >= 0 ? '+' : ''}${duelA.zScore.toFixed(2)}σ)`, `p=${duelB.pValue.toFixed(4)} (${duelB.zScore >= 0 ? '+' : ''}${duelB.zScore.toFixed(2)}σ)`, `<span class="duel-delta neu">${duelA.geCount} vs ${duelB.geCount}/1000</span>`]
+          ];
+          return `
+            <section id="duel-5-6" class="panel duel-panel">
+              <div class="duel-head">
+                <div>
+                  <h3 style="margin:0; font-family:var(--serif); font-size:17px;">Comparativa de Desempate · Puesto #${rA} vs Puesto #${rB} (¿Qué evidencia cambió el orden?)</h3>
+                  <p style="margin:3px 0 0; font-size:12px; color:var(--muted);">
+                    Desglose exacto sin tratar valores vacíos como ceros para explicar la frontera del Top 5 frente al jurado.
+                  </p>
+                </div>
+                <div class="duel-pair-btns">
+                  ${[[4, '#5 vs #6 (Frontera Top 5)'], [3, '#4 vs #5'], [0, '#1 vs #2']].map(([idx, lbl]) => `
+                    <button type="button" class="duel-pair-btn ${safeDuelIdx === idx ? 'active' : ''}" data-duel="${idx}">${lbl}</button>
+                  `).join('')}
+                </div>
+              </div>
+
+              <div class="duel-verdict">${buildDuelNarrative(duelA, duelB, rA, rB)}</div>
+
+              <div class="table-wrap" style="margin-top:10px;">
+                <table class="duel-table">
+                  <thead>
+                    <tr>
+                      <th>Evidencia comparada</th>
+                      <th>#${rA} ${esc(duelA.qu)} (${esc(duelA.alias || duelA.kh)})</th>
+                      <th>#${rB} ${esc(duelB.qu)} (${esc(duelB.alias || duelB.kh)})</th>
+                      <th>Diferencia (#${rA} − #${rB})</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${rowsDuel.map(([lbl, va, vb, vd], ri) => `
+                      <tr class="${ri === 0 ? 'duel-row-total' : ''}">
+                        <td><strong>${lbl}</strong></td>
+                        <td style="font-family:var(--mono);">${va}</td>
+                        <td style="font-family:var(--mono);">${vb}</td>
+                        <td style="font-family:var(--mono);">${vd}</td>
+                      </tr>`).join('')}
+                  </tbody>
+                </table>
+              </div>
+
+              <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
+                <button type="button" class="primary btn-open-khipu" data-qu="${esc(duelA.qu)}">Abrir #${rA} ${esc(duelA.qu)} en Visor 3D</button>
+                <button type="button" class="btn-open-khipu" data-qu="${esc(duelB.qu)}">Abrir #${rB} ${esc(duelB.qu)} en Visor 3D</button>
+                <button type="button" class="btn-show-mc" data-qu="${esc(duelA.qu)}">📊 Monte Carlo #${rA}</button>
+                <button type="button" class="btn-show-mc" data-qu="${esc(duelB.qu)}">📊 Monte Carlo #${rB}</button>
+              </div>
+            </section>
+          `;
+        })() : ''}
 
         <div class="panel" style="margin-top:14px;">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
@@ -619,11 +911,25 @@
         tile.onclick = () => callbacks.onViewQuipu(tile.dataset.qu, true);
       });
 
-      // Dibujar histograma inicial completo (1,000 / 1,000)
+      // Dibujar histograma inicial completo (1,000 / 1,000) + gráfico global del corpus
       const histCanvas = container.querySelector('#mc-hist-canvas');
       const liveGeEl = container.querySelector('#mc-live-ge');
       const liveStEl = container.querySelector('#mc-live-status');
       drawMonteCarloHistogram(histCanvas, mcItem, 1000);
+      drawCorpusShuffleChart(container.querySelector('#mc-corpus-canvas'), corpusShuffle, CORPUS_RULE_LABELS[corpusRule] || '');
+
+      container.querySelectorAll('.rule-pill').forEach(btn => {
+        btn.onclick = () => {
+          corpusRule = btn.dataset.crule;
+          render(state);
+        };
+      });
+      container.querySelectorAll('.duel-pair-btn').forEach(btn => {
+        btn.onclick = () => {
+          duelStartIdx = Number(btn.dataset.duel);
+          render(state);
+        };
+      });
 
       // Animación en vivo de 0 -> 1,000 permutaciones Monte Carlo frente al jurado
       const runLiveAnimation = () => {

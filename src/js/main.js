@@ -61,6 +61,7 @@
     quipuWinNext: $('quipu-win-next'),
     quipuMeta: $('quipu-meta'),
     quipuPalette: $('quipu-palette'),
+    quipuAudit: $('quipu-huanuco-audit'),
     quipuPhysicsToggle: $('quipu-physics-toggle'),
     quipuLabelsToggle: $('quipu-labels-toggle'),
     quipuBandsToggle: $('quipu-bands-toggle'),
@@ -726,6 +727,88 @@
         const sw = col === '(NULL)' ? App.colors.colorToCss('') : App.colors.colorToCss(col);
         return `<span class="palette-pill"><span class="swatch" style="background:${sw}; margin-right:0;"></span>${esc(col)} <strong>(${cnt})</strong></span>`;
       }).join('');
+
+    // Punto I (Buscador Visual): Diagnóstico de reglas Huánuco que coinciden + qué datos faltan (NULL ≠ 0)
+    if (els.quipuAudit) {
+      const missingValIds = [], missingColIds = [], missingPosIds = [], incIds = [];
+      let sOpen = 0, sMid = 0, sClose = 0, colChanges = 0, colPairs = 0;
+      const openIds = [], closeIds = [];
+      const groupSet = new Set();
+
+      allRecords.forEach((rec, idx) => {
+        const idTag = `#${rec.posicion || (idx + 1)}`;
+        const hasVal = rec.valorStr !== '' && rec.valorStr != null && !isNaN(Number(rec.valorStr));
+        const vNum = hasVal ? Number(rec.valorStr) : null;
+        if (!hasVal) missingValIds.push(idTag);
+        if (!rec.colorRaw || !rec.colorRaw.trim()) missingColIds.push(idTag);
+        if (state.schema === 'corpus' && (!rec.row[rec.colIdx.posicion] || Number(rec.row[rec.colIdx.posicion]) <= 0)) missingPosIds.push(idTag);
+        if (rec.hasIncidencia) incIds.push(idTag);
+        const gKey = rec.tramo || rec.grupo;
+        if (gKey) groupSet.add(gKey);
+        if (idx > 0 && rec.colorRaw && allRecords[idx - 1].colorRaw) {
+          colPairs++;
+          if (rec.colorRaw !== allRecords[idx - 1].colorRaw) colChanges++;
+        }
+        if (rec.zone === 'open') { openIds.push(idx + 1); if (vNum !== null) sOpen += vNum; }
+        else if (rec.zone === 'close') { closeIds.push(idx + 1); if (vNum !== null) sClose += vNum; }
+        else { if (vNum !== null) sMid += vNum; }
+      });
+
+      const bodySum = sOpen + sMid;
+      const pBip = bodySum > 0 ? (sOpen / bodySum) * 100 : null;
+      const pClose = totalVal > 0 ? (sClose / totalVal) * 100 : null;
+      const rAlt = colPairs > 0 ? colChanges / colPairs : null;
+      const nGrps = groupSet.size || 1;
+      const integrityPct = total > 0 ? ((valCount / total) * 100).toFixed(1) : '0.0';
+
+      const okBip = pBip !== null && Math.abs(pBip - 51.55) <= 15;
+      const okClose = pClose !== null && Math.abs(pClose - 25.77) <= 10;
+      const okGrp = nGrps >= 4 && nGrps <= 7;
+      const okCol = rAlt !== null && Math.abs(rAlt - 0.593) <= 0.20;
+      const rulesHit = [okBip, okClose, okGrp, okCol].filter(Boolean).length;
+
+      const fmtList = arr => arr.length <= 5 ? arr.join(', ') : `${arr.slice(0, 5).join(', ')} (+${arr.length - 5})`;
+      const openRange = openIds.length ? `#${openIds[0]}–#${openIds[openIds.length - 1]}` : '—';
+      const closeRange = closeIds.length ? `#${closeIds[0]}–#${closeIds[closeIds.length - 1]}` : '—';
+      const xrayOn = els.quipuXrayToggle && els.quipuXrayToggle.checked;
+
+      els.quipuAudit.classList.remove('hidden');
+      els.quipuAudit.innerHTML = `
+        <div class="audit-section">
+          <span class="audit-title">Reglas Modelo Huánuco (${rulesHit}/4):</span>
+          <span class="audit-pill ${okBip ? 'ok' : 'muted'}" title="Referencia Huánuco: 51.55% Apertura vs Cuerpo (${openRange})">
+            ${okBip ? '✓' : '·'} Apertura ${openRange}: <b>${pBip !== null ? pBip.toFixed(1) + '%' : 'NULL'}</b>
+          </span>
+          <span class="audit-pill ${okClose ? 'ok' : 'muted'}" title="Referencia Huánuco: 25.77% en tramo de cierre (${closeRange})">
+            ${okClose ? '✓' : '·'} Cierre ${closeRange}: <b>${pClose !== null ? pClose.toFixed(1) + '%' : 'NULL'}</b>
+          </span>
+          <span class="audit-pill ${okGrp ? 'ok' : 'muted'}" title="Referencia Huánuco: 4–6 subgrupos físicos">
+            ${okGrp ? '✓' : '·'} Subgrupos: <b>${nGrps}</b>
+          </span>
+          <span class="audit-pill ${okCol ? 'ok' : 'muted'}" title="Referencia Huánuco: alternancia cromática R = 0.593">
+            ${okCol ? '✓' : '·'} Color R: <b>${rAlt !== null ? rAlt.toFixed(2) : '—'}</b>
+          </span>
+        </div>
+        <div class="audit-section">
+          <span class="audit-title">Datos faltantes (0 imputación):</span>
+          <span class="audit-pill ${missingValIds.length ? 'warn' : 'ok'}" title="Valores vacíos conservados como NULL (jamás convertidos a 0)">
+            ${missingValIds.length ? `⚠ ${missingValIds.length} valor NULL (${esc(fmtList(missingValIds))})` : `✓ 0 valores NULL (${integrityPct}% íntegro)`}
+          </span>
+          ${missingColIds.length ? `<span class="audit-pill warn">⚠ ${missingColIds.length} sin color (${esc(fmtList(missingColIds))})</span>` : ''}
+          ${missingPosIds.length ? `<span class="audit-pill warn">⚠ ${missingPosIds.length} sin posición</span>` : ''}
+          ${incIds.length ? `<span class="audit-pill muted">📋 ${incIds.length} incidencias</span>` : ''}
+          ${!xrayOn ? `<button type="button" id="btn-audit-xray" style="padding:2px 8px; font-size:11px;">Resaltar grupos (Rayos X)</button>` : ''}
+        </div>
+      `;
+      const btnAx = els.quipuAudit.querySelector('#btn-audit-xray');
+      if (btnAx && els.quipuXrayToggle) {
+        btnAx.onclick = () => {
+          els.quipuXrayToggle.checked = true;
+          els.quipuXrayToggle.dispatchEvent(new Event('change'));
+          renderKhipuScene();
+        };
+      }
+    }
 
     // Si venimos del buscador, posicionar la ventana en la cuerda / ficha encontrada
     if (state.pendingFocus) {

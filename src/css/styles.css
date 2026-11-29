@@ -1701,3 +1701,161 @@ body.km-locked > main {
   background: var(--surface);
   border: 1px solid var(--border);
 }
+
+/* ---------- Punto I: Barra de Diagnóstico Huánuco + Datos Faltantes ---------- */
+.khipu-audit-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 14px;
+  margin-top: 8px;
+  padding: 8px 11px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+}
+.audit-section {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.audit-title {
+  font-weight: 700;
+  color: var(--muted);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.audit-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-family: var(--mono);
+  font-size: 11px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.audit-pill.ok {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
+  background: color-mix(in srgb, var(--ok) 10%, var(--surface));
+}
+.audit-pill.warn {
+  color: #c94a29;
+  border-color: color-mix(in srgb, #c94a29 45%, var(--border));
+  background: color-mix(in srgb, #c94a29 10%, var(--surface));
+}
+.audit-pill.muted {
+  color: var(--muted);
+}
+
+/* ---------- Punto II: Comparativa de Desempate #5 vs #6 ---------- */
+.duel-panel {
+  margin-top: 14px;
+  border-left: 4px solid var(--accent);
+}
+.duel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.duel-pair-btns {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.duel-pair-btn {
+  padding: 4px 10px;
+  font-size: 11.5px;
+  border-radius: 999px;
+}
+.duel-pair-btn.active {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+.duel-verdict {
+  padding: 10px 13px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.duel-table td, .duel-table th {
+  font-size: 12px;
+}
+.duel-row-total {
+  background: color-mix(in srgb, var(--ok) 9%, transparent);
+}
+.duel-delta {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-weight: 700;
+  font-size: 11.5px;
+}
+.duel-delta.pos {
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 13%, transparent);
+}
+.duel-delta.neg {
+  color: #c94a29;
+  background: color-mix(in srgb, #c94a29 13%, transparent);
+}
+.duel-delta.neu {
+  color: var(--muted);
+  background: var(--surface-2);
+}
+
+/* ---------- Punto III: Gráfico Global Orden Original vs Mezclas ---------- */
+.corpus-shuffle-box {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border);
+}
+.corpus-shuffle-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.corpus-rule-pills {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.rule-pill {
+  padding: 3px 9px;
+  font-size: 11px;
+  border-radius: 999px;
+}
+.rule-pill.active {
+  background: var(--ok);
+  color: #fff;
+  border-color: var(--ok);
+}
+.corpus-shuffle-kpis {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+#mc-corpus-canvas {
+  width: 100%;
+  display: block;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
