@@ -439,7 +439,10 @@
         this._cachedRect = this.canvas.getBoundingClientRect();
         this._cachedWrapW = this.canvas.parentElement ? this.canvas.parentElement.clientWidth : this.W;
       }
-      return { x: e.clientX - this._cachedRect.left, y: e.clientY - this._cachedRect.top };
+      const r = this._cachedRect;
+      const sx = r.width > 0 ? this.W / r.width : 1;
+      const sy = r.height > 0 ? this.H / r.height : 1;
+      return { x: (e.clientX - r.left) * sx, y: (e.clientY - r.top) * sy };
     }
 
     _nearestNode(x, y, maxD) {
@@ -586,10 +589,14 @@
       const wrap = this.canvas.parentElement;
       const scrollL = wrap ? wrap.scrollLeft : 0;
       const viewW = this._cachedWrapW || this.W;
+      const r = this._cachedRect;
+      const cssX = r && this.W > 0 ? localX * (r.width / this.W) : localX;
+      const cssY = r && this.H > 0 ? localY * (r.height / this.H) : localY;
+      const cssH = r && r.height > 0 ? r.height : this.H;
       const tipW = 310, tipH = 220;
-      let left = localX + 18;
-      if (left + tipW > scrollL + viewW - 10) left = Math.max(scrollL + 10, localX - tipW - 18);
-      const top = clamp(localY - 24, 10, this.H - tipH - 10);
+      let left = cssX + 18;
+      if (left + tipW > scrollL + viewW - 10) left = Math.max(scrollL + 10, cssX - tipW - 18);
+      const top = clamp(cssY - 24, 10, Math.max(10, cssH - tipH - 10));
       this.tooltipEl.style.transform = `translate3d(${Math.round(left)}px, ${Math.round(top)}px, 0)`;
     }
 

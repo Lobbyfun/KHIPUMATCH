@@ -67,6 +67,7 @@
     quipuMuseumToggle: $('quipu-museum-toggle'),
     quipuXrayToggle: $('quipu-xray-toggle'),
     quipuCompareBtn: $('quipu-compare-btn'),
+    quipuCompare5Btn: $('quipu-compare5-btn'),
     stagesGrid: $('khipu-stages-grid'),
     comparePanel: $('compare-huanuco-panel'),
     compareMetricsPill: $('compare-metrics-pill'),
@@ -75,6 +76,7 @@
     candidateComparePill: $('candidate-compare-pill'),
     compareStageWrap: $('compare-stage-wrap'),
     mainStageWrap: $('main-stage-wrap'),
+    chkFitCompare: $('chk-fit-compare'),
     chkSyncScroll: $('chk-sync-scroll'),
     btnToggleCompareLayout: $('btn-toggle-compare-layout'),
     statsGrid: $('stats-grid'),
@@ -131,8 +133,7 @@
   let huanucoRefCache = null;
   let compareActive = false;
 
-  async function ensureHuanucoCompareLoaded() {
-    if (!compareEngine) return;
+  async function getHuanucoRefRecords() {
     if (!huanucoRefCache) {
       try {
         const res = await fetch('data/huanuco-QU10001.csv');
@@ -166,9 +167,18 @@
           };
         });
       } catch {
-        showToast('No se pudo cargar data/huanuco-QU10001.csv para comparación.');
-        return;
+        return null;
       }
+    }
+    return huanucoRefCache;
+  }
+
+  async function ensureHuanucoCompareLoaded() {
+    if (!compareEngine) return;
+    const refRecs = await getHuanucoRefRecords();
+    if (!refRecs) {
+      showToast('No se pudo cargar data/huanuco-QU10001.csv para comparación.');
+      return;
     }
     compareEngine.setOptions({
       physicsEnabled: els.quipuPhysicsToggle.checked,
@@ -177,7 +187,7 @@
       museumDarkStage: els.quipuMuseumToggle ? els.quipuMuseumToggle.checked : true,
       xrayMode: els.quipuXrayToggle ? els.quipuXrayToggle.checked : false
     });
-    compareEngine.loadNormalizedCords(huanucoRefCache);
+    compareEngine.loadNormalizedCords(refRecs);
   }
 
   let compareStacked = false;
@@ -213,12 +223,20 @@
     if (els.stagesGrid) {
       els.stagesGrid.classList.toggle('is-comparing', compareActive);
       els.stagesGrid.classList.toggle('is-stacked', compareActive && compareStacked);
+      els.stagesGrid.classList.toggle('is-fit-scale', compareActive && (!els.chkFitCompare || els.chkFitCompare.checked));
     }
     if (els.quipuCompareBtn) els.quipuCompareBtn.classList.toggle('active', compareActive);
     if (compareActive) ensureHuanucoCompareLoaded();
-    // Invalidar rects cacheados para que los tooltips sigan exactos tras cambiar de 1 a 2 columnas
     khipuEngine._cachedRect = null;
     if (compareEngine) compareEngine._cachedRect = null;
+  }
+
+  if (els.chkFitCompare) {
+    els.chkFitCompare.onchange = () => {
+      if (els.stagesGrid) els.stagesGrid.classList.toggle('is-fit-scale', compareActive && els.chkFitCompare.checked);
+      khipuEngine._cachedRect = null;
+      if (compareEngine) compareEngine._cachedRect = null;
+    };
   }
 
   // Sincronización proporcional de scroll horizontal entre Huánuco (izquierda) y Candidato (derecha)
@@ -303,6 +321,10 @@
     },
     onLoadCorpus() {
       loadServerDataset('data/quipus_hackathon.csv', 'quipus_hackathon.csv');
+    },
+    getHuanucoRecords: getHuanucoRefRecords,
+    getQuipuRecords(qu) {
+      return buildNormalizedRecords(qu);
     },
     onToast(msg) {
       showToast(msg);
@@ -818,6 +840,15 @@
   }
   if (els.quipuCompareBtn) {
     els.quipuCompareBtn.onclick = () => setCompareMode(!compareActive);
+  }
+  if (els.quipuCompare5Btn) {
+    els.quipuCompare5Btn.onclick = () => {
+      switchTab('match');
+      setTimeout(() => {
+        const wall = $('top5-visual-wall');
+        if (wall) wall.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 80);
+    };
   }
   if ($('btn-close-compare')) {
     $('btn-close-compare').onclick = () => setCompareMode(false);

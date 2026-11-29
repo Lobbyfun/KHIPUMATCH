@@ -216,6 +216,9 @@
     let activeMode = 'consensus'; // 'consensus' | 'linear' | 'exponential'
     let activeBandId = '10-85';   // '0-50' | '0-100' | ... | '0-600' | 'all' | '10-85'
     let tableLimit = 50;          // 15 | 50 | 100 | 999
+    let wallCols = 3;             // 3 (mosaico 3×2 compacto) | 2 (mosaico 2×3 mediano)
+    let wallXray = true;          // Rayos X Matemático activo por defecto en la comparativa
+    let wallDark = true;          // Vitrina Museo oscura por defecto en la comparativa
     let showAllAuditable = false;
     let selectedMcQu = null;
     let mcAnimId = 0;
@@ -323,6 +326,57 @@
             </div>
           </div>
         </div>
+
+        <!-- COMPARATIVA VISUAL COMPACTA: MODELO HUÁNUCO + TOP 5 A ESCALA REDUCIDA -->
+        <section id="top5-visual-wall" class="panel visual-wall-panel">
+          <div class="wall-head">
+            <div>
+              <h3 style="margin:0; font-family:var(--serif); font-size:17px;">Comparativa Visual Completa · Modelo Huánuco (QU10001) + Top 5</h3>
+              <p style="margin:3px 0 0; font-size:12px; color:var(--muted);">
+                Los <strong>6 khipus a escala reducida y sin scroll</strong> para comparar simultáneamente cuerdas, subgrupos, nudos, colores Ascher y zonas <strong>Apertura / Cuerpo / Cierre</strong>. Haz clic en cualquiera para abrirlo en grande.
+              </p>
+            </div>
+            <div class="wall-controls">
+              <label class="check-label" style="font-size:12px;"><input type="checkbox" id="chk-wall-xray" ${wallXray ? 'checked' : ''}> Rayos X</label>
+              <label class="check-label" style="font-size:12px;"><input type="checkbox" id="chk-wall-dark" ${wallDark ? 'checked' : ''}> Vitrina Oscura</label>
+              <button type="button" id="btn-wall-3col" class="${wallCols === 3 ? 'active' : ''}" style="padding:4px 9px; font-size:11.5px;">3×2 Compacto</button>
+              <button type="button" id="btn-wall-2col" class="${wallCols === 2 ? 'active' : ''}" style="padding:4px 9px; font-size:11.5px;">2×3 Mediano</button>
+            </div>
+          </div>
+
+          <div class="visual-wall-grid cols-${wallCols}">
+            <!-- Tarjeta Referencia #0: Modelo Huánuco -->
+            <article class="wall-tile ref-tile">
+              <div class="wall-tile-head">
+                <span class="wall-rank ref">REF</span>
+                <div class="wall-tile-id">
+                  <strong>Huánuco · QU10001</strong>
+                  <span>26 cuerdas · 4 tramos · Bip. 49.5% · Cierre 24.8%</span>
+                </div>
+                <span class="badge ok">Modelo Base</span>
+              </div>
+              <div class="wall-canvas-wrap">
+                <canvas id="wall-cv-ref" aria-label="Miniatura comparativa Huánuco QU10001"></canvas>
+              </div>
+            </article>
+
+            <!-- Tarjetas #1 a #5 del Top 5 -->
+            ${r.top5.map((item, idx) => `
+              <article class="wall-tile cand-tile" data-qu="${esc(item.qu)}" title="Clic para abrir ${esc(item.qu)} en el visor 3D">
+                <div class="wall-tile-head">
+                  <span class="wall-rank">#${idx + 1}</span>
+                  <div class="wall-tile-id">
+                    <strong>${esc(item.qu)} <small style="color:var(--muted); font-weight:500;">(${esc(item.alias || item.kh)})</small></strong>
+                    <span>${item.n}c · ${item.nGroups}g · Bip. ${item.dualRatio}% · Cierre ${item.pClose}%</span>
+                  </div>
+                  <span class="wall-score-pill">${item.score.toFixed(1)}% · p=${item.pValue.toFixed(3)}</span>
+                </div>
+                <div class="wall-canvas-wrap">
+                  <canvas id="wall-cv-${idx}" aria-label="Miniatura comparativa ${esc(item.qu)}"></canvas>
+                </div>
+              </article>`).join('')}
+          </div>
+        </section>
 
         <!-- LABORATORIO INTERACTIVO DE 1,000 PERMUTACIONES MONTE CARLO -->
         <section id="mc-lab" class="panel mc-lab">
@@ -525,6 +579,45 @@
           </div>
         </div>
       `;
+
+      // Renderizar los 6 khipus reducidos (Huánuco + Top 5) en la comparativa visual
+      const renderMiniKhipu = (canvasEl, records) => {
+        if (!canvasEl || !records || !records.length) return;
+        const mini = new App.KhipuEngine(canvasEl, null, null);
+        mini.setOptions({
+          physicsEnabled: false,
+          showLabels: true,
+          showBands: true,
+          museumDarkStage: wallDark,
+          xrayMode: wallXray
+        });
+        mini.loadNormalizedCords(records);
+        mini.render();
+      };
+
+      if (callbacks.getHuanucoRecords) {
+        callbacks.getHuanucoRecords().then(refRecs => {
+          renderMiniKhipu(container.querySelector('#wall-cv-ref'), refRecs);
+        });
+      }
+      if (callbacks.getQuipuRecords) {
+        r.top5.forEach((item, idx) => {
+          const recs = callbacks.getQuipuRecords(item.qu);
+          renderMiniKhipu(container.querySelector(`#wall-cv-${idx}`), recs);
+        });
+      }
+
+      const chkWX = container.querySelector('#chk-wall-xray');
+      if (chkWX) chkWX.onchange = () => { wallXray = chkWX.checked; render(state); };
+      const chkWD = container.querySelector('#chk-wall-dark');
+      if (chkWD) chkWD.onchange = () => { wallDark = chkWD.checked; render(state); };
+      const btnW3 = container.querySelector('#btn-wall-3col');
+      if (btnW3) btnW3.onclick = () => { wallCols = 3; render(state); };
+      const btnW2 = container.querySelector('#btn-wall-2col');
+      if (btnW2) btnW2.onclick = () => { wallCols = 2; render(state); };
+      container.querySelectorAll('.wall-tile.cand-tile').forEach(tile => {
+        tile.onclick = () => callbacks.onViewQuipu(tile.dataset.qu, true);
+      });
 
       // Dibujar histograma inicial completo (1,000 / 1,000)
       const histCanvas = container.querySelector('#mc-hist-canvas');
