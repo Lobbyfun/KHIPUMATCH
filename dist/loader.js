@@ -13,9 +13,9 @@ async function decryptBundle(password) {
 const res = await fetch(BUNDLE_URL, { cache: 'no-store' });
 if (!res.ok) throw new Error('HTTP ' + res.status);
 const raw = new Uint8Array(await res.arrayBuffer());
-if (raw.length < 52 || raw[0] !== 75 || raw[1] !== 77 || raw[2] !== 69 || raw[3] !== 49) {
-throw new Error('Formato cifrado invalido');
-}
+const isKme2 = raw.length >= 52 && raw[0] === 75 && raw[1] === 77 && raw[2] === 69 && raw[3] === 50;
+const isKme1 = raw.length >= 52 && raw[0] === 75 && raw[1] === 77 && raw[2] === 69 && raw[3] === 49;
+if (!isKme2 && !isKme1) throw new Error('Formato cifrado invalido');
 const dv = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
 const iters = dv.getUint32(4, false);
 const salt = raw.slice(8, 24);
@@ -36,6 +36,11 @@ false,
 ['decrypt']
 );
 const plainBuf = await window.crypto.subtle.decrypt({ name: 'AES-GCM', iv }, aesKey, payload);
+if (isKme2) {
+const ds = new DecompressionStream('deflate-raw');
+const stream = new Blob([plainBuf]).stream().pipeThrough(ds);
+return await new Response(stream).text();
+}
 return new TextDecoder().decode(plainBuf);
 }
 let unlocked = false;

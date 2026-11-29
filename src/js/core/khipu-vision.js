@@ -13,26 +13,38 @@
     return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
   }
 
-  function matchAscherColor(r, g, b) {
+  let PAL_TABLE = null;
+  function getPalTable() {
+    if (PAL_TABLE) return PAL_TABLE;
     const pal = App.colors ? App.colors.PALETTE : {};
-    const avg = (r + g + b) / 3;
-    const cr = r - avg, cg = g - avg, cb = b - avg;
-    let bestCode = 'MB', bestName = 'Marrón medio', bestHex = '#945b32', bestD = Infinity;
+    const out = [];
     for (const [code, info] of Object.entries(pal)) {
       if (!info.hex || info.hex.length !== 7) continue;
       const [pr, pg, pb] = hexToRgb(info.hex);
-      const rm = (r + pr) * 0.5;
-      const dr = r - pr, dg = g - pg, db = b - pb;
-      const redmean = (2 + rm / 256) * dr * dr + 4 * dg * dg + (2 + (255 - rm) / 256) * db * db;
       const pAvg = (pr + pg + pb) / 3;
-      const dcr = cr - (pr - pAvg), dcg = cg - (pg - pAvg), dcb = cb - (pb - pAvg);
-      const chromaD = dcr * dcr + dcg * dcg + dcb * dcb;
-      const d = redmean * 0.65 + chromaD * 3.4;
+      out.push({ code, name: info.name, hex: info.hex, r: pr, g: pg, b: pb, cr: pr - pAvg, cg: pg - pAvg, cb: pb - pAvg });
+    }
+    PAL_TABLE = out;
+    return out;
+  }
+
+  function matchAscherColor(r, g, b) {
+    const tbl = getPalTable();
+    const avg = (r + g + b) / 3;
+    const cr = r - avg, cg = g - avg, cb = b - avg;
+    let bestCode = 'MB', bestName = 'Marrón medio', bestHex = '#945b32', bestD = Infinity;
+    for (let i = 0; i < tbl.length; i++) {
+      const p = tbl[i];
+      const rm = (r + p.r) * 0.5;
+      const dr = r - p.r, dg = g - p.g, db = b - p.b;
+      const redmean = (2 + rm / 256) * dr * dr + 4 * dg * dg + (2 + (255 - rm) / 256) * db * db;
+      const dcr = cr - p.cr, dcg = cg - p.cg, dcb = cb - p.cb;
+      const d = redmean * 0.65 + (dcr * dcr + dcg * dcg + dcb * dcb) * 3.4;
       if (d < bestD) {
         bestD = d;
-        bestCode = code;
-        bestName = info.name;
-        bestHex = info.hex;
+        bestCode = p.code;
+        bestName = p.name;
+        bestHex = p.hex;
       }
     }
     return { code: bestCode, name: bestName, hex: bestHex };
@@ -350,7 +362,8 @@
         const dRow = y * rw;
         for (let x = 0; x < rw; x++) {
           const o = (sRow + x) * 4;
-          const dCol = Math.hypot(px[o] - bgR, px[o + 1] - bgG, px[o + 2] - bgB);
+          const dr = px[o] - bgR, dg = px[o + 1] - bgG, db = px[o + 2] - bgB;
+          const dCol = Math.sqrt(dr * dr + dg * dg + db * db);
           const L = lum[sRow + x];
           const lm = localMean(satObj, x, y, rad, rw, rh);
           const cVal = dCol * 0.65 + Math.max(0, bgL - L) * 0.55;
