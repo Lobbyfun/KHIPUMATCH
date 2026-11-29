@@ -241,9 +241,10 @@
               </p>
             </div>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
-              <button id="btn-vision-demo" title="Probar el escáner con el emblema de 9 cuerdas de KHIPUMATCH">Probar Emblema (9 cuerdas)</button>
-              <button id="btn-vision-capture" title="Capturar y analizar el Khipu que tienes abierto en el Visor 3D">Capturar Visor actual</button>
-              <button id="btn-vision-pick" class="primary">Subir imagen…</button>
+              <button id="btn-vision-museum" class="primary" title="Analizar en 1 clic la fotografía real de museo del Quipu de Huánuco con Motor CV v3">🏛️ Foto Real Museo (Huánuco)</button>
+              <button id="btn-vision-demo" title="Probar el escáner con el emblema de 9 cuerdas de KHIPUMATCH">Emblema (9c)</button>
+              <button id="btn-vision-capture" title="Capturar y analizar el Khipu que tienes abierto en el Visor 3D">Capturar Visor</button>
+              <button id="btn-vision-pick">Subir imagen…</button>
             </div>
           </div>
 
@@ -403,6 +404,15 @@
         };
       }
 
+      const loadMuseumDemo = () => {
+        const img = new Image();
+        img.onload = () => analyzeSource(img, 'quipu-huanuco-museo.jpg', state);
+        img.onerror = () => callbacks.onToast && callbacks.onToast('No se pudo cargar la foto de muestra.');
+        img.src = 'assets/img/huanuco-museo-demo.jpg';
+      };
+      const btnMuseum = container.querySelector('#btn-vision-museum');
+      if (btnMuseum) btnMuseum.onclick = loadMuseumDemo;
+
       const loadEmblem = () => {
         const img = new Image();
         img.onload = () => analyzeSource(img, 'khipumatch-emblem.png', state);
@@ -478,6 +488,12 @@
       analyzeFile(file, state) {
         lastStateRef = state;
         handleFile(file, state);
+      },
+      runMuseumDemo(state) {
+        lastStateRef = state;
+        const img = new Image();
+        img.onload = () => analyzeSource(img, 'quipu-huanuco-museo.jpg', state);
+        img.src = 'assets/img/huanuco-museo-demo.jpg';
       }
     };
   }

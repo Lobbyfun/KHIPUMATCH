@@ -385,6 +385,79 @@
     URL.revokeObjectURL(url);
   }
 
+  function openPrintableDossier(report, modeLabel, corpusStats, ruleLabel) {
+    const top6 = (report.validated.length >= 6 ? report.validated : report.all).slice(0, 6);
+    const r5 = top6[4], r6 = top6[5];
+    const duelTxt = r5 && r6 ? buildDuelNarrative(r5, r6, 5, 6) : '';
+    const win = window.open('', '_blank', 'width=940,height=780');
+    if (!win) return false;
+    win.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8">
+      <title>KHIPUMATCH — Dossier Científico Ejecutivo (Hackatón Global del Quipu 2026)</title>
+      <style>
+        body { font-family: "Segoe UI", system-ui, sans-serif; color: #1a1613; margin: 28px 34px; line-height: 1.45; }
+        .top { display: flex; justify-content: space-between; align-items: baseline; border-bottom: 2px solid #8c3b2b; padding-bottom: 10px; margin-bottom: 16px; }
+        h1 { margin: 0; font-family: Georgia, serif; font-size: 24px; color: #5c2419; }
+        h2 { margin: 16px 0 6px; font-family: Georgia, serif; font-size: 15.5px; color: #5c2419; border-left: 3px solid #8c3b2b; padding-left: 8px; }
+        .meta { font-size: 11.5px; color: #5a5248; font-family: Consolas, monospace; }
+        .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 12px 0; }
+        .kpi { border: 1px solid #d9cfc2; border-radius: 7px; padding: 8px 10px; background: #faf7f1; }
+        .kpi span { display: block; font-size: 10px; color: #6b6358; text-transform: uppercase; }
+        .kpi strong { font-size: 16px; font-family: Consolas, monospace; }
+        table { width: 100%; border-collapse: collapse; font-size: 11.5px; margin-top: 6px; }
+        th, td { border: 1px solid #ddd3c5; padding: 6px 7px; text-align: left; }
+        th { background: #f3ede2; font-weight: 700; }
+        tr.rank6 { background: #fdf6ec; color: #5a5248; }
+        .box { background: #faf7f1; border: 1px solid #dfd5c7; border-radius: 8px; padding: 10px 12px; font-size: 12px; }
+        .foot { margin-top: 18px; padding-top: 8px; border-top: 1px solid #ddd3c5; font-size: 11px; color: #6b6358; display: flex; justify-content: space-between; }
+        @media print { body { margin: 14px 18px; } .noprint { display: none; } }
+      </style></head><body>
+      <div class="top">
+        <div>
+          <h1>KHIPUMATCH — Dossier Científico Auditable</h1>
+          <div class="meta">Hackatón Global del Quipu 2026 · Modelo de Referencia: Quipu de Huánuco (QU10001)</div>
+        </div>
+        <button class="noprint" onclick="window.print()" style="padding:7px 14px; background:#8c3b2b; color:#fff; border:none; border-radius:7px; cursor:pointer; font-weight:700;">Imprimir / Guardar PDF</button>
+      </div>
+      <div class="kpis">
+        <div class="kpi"><span>Corpus Auditado</span><strong>582 Quipus · 37,526c</strong></div>
+        <div class="kpi"><span>Rango Comparable</span><strong>${report.auditableCount} fichas (≥85%)</strong></div>
+        <div class="kpi"><span>Validados (p &lt; 0.05)</span><strong>${report.significantCount} quipus</strong></div>
+        <div class="kpi"><span>Permutaciones MC</span><strong>1,000 / ficha</strong></div>
+      </div>
+      <h2>1. Metodología (0% Imputación de Nulos · Fórmula 45 / 45 / 10)</h2>
+      <div class="box">
+        <strong>Modelo activo:</strong> ${esc(modeLabel)}. Ningún valor vacío se convierte en cero (<code>NULL ≠ 0</code>). Referencia Huánuco: <code>26</code> cuerdas principales + <code>2</code> subsidiarias, bipartición <code>51.55% / 48.45%</code>, cierre <code>25.77%</code>, <code>6</code> subgrupos físicos y alternancia Ascher <code>R = 0.593</code>.
+      </div>
+      <h2>2. Ranking Top 5 Validado y Frontera con Puesto #6</h2>
+      <table>
+        <thead><tr><th>#</th><th>Código QU</th><th>KH / Alias</th><th>Cuerdas</th><th>Integridad</th><th>Grupos</th><th>Num (45%)</th><th>Fís (45%)</th><th>Color (10%)</th><th>Puntaje</th><th>z-score</th><th>p-value</th></tr></thead>
+        <tbody>
+          ${top6.map((it, i) => `<tr class="${i === 5 ? 'rank6' : ''}">
+            <td><strong>#${i + 1}</strong></td><td><strong>${esc(it.qu)}</strong></td><td>${esc(it.kh)} (${esc(it.alias || '—')})</td>
+            <td>${it.n}</td><td>${it.integrity}%</td><td>${it.nGroups}</td>
+            <td>${it.num.toFixed(2)}</td><td>${it.phys.toFixed(2)}</td><td>${it.col.toFixed(2)}</td>
+            <td><strong>${it.score.toFixed(2)}</strong></td><td>${it.zScore >= 0 ? '+' : ''}${it.zScore.toFixed(2)}σ</td><td><strong>${it.pValue.toFixed(4)}</strong></td>
+          </tr>`).join('')}
+        </tbody>
+      </table>
+      <h2>3. Evidencia de Desempate (#5 vs #6)</h2>
+      <div class="box">${duelTxt}</div>
+      <h2>4. Validación por Permutaciones (Orden Original vs. 1,000 Mezclas)</h2>
+      <div class="box">
+        Regla evaluada: <strong>${esc(ruleLabel)}</strong> sobre <code>${report.auditableCount}</code> fichas auditables.<br>
+        <strong>Orden Original:</strong> ${corpusStats.origCount} coincidencias · <strong>Promedio al Mezclar (1,000×):</strong> ${corpusStats.mean.toFixed(2)} (razón <strong>${corpusStats.ratio.toFixed(2)}×</strong> · p global = ${corpusStats.pVal.toFixed(4)}).
+      </div>
+      <div class="foot">
+        <span>Web en vivo: https://lobbyfun.github.io/KHIPUMATCH/</span>
+        <span>Notebook: github.com/Lobbyfun/KHIPUMATCH/blob/main/notebooks/validacion_khipumatch.ipynb</span>
+      </div>
+      </body></html>`);
+    win.document.close();
+    win.focus();
+    setTimeout(() => win.print(), 250);
+    return true;
+  }
+
   const BAND_PRESETS = [
     { id: '0-50',   label: '0–50 cuerdas',          minCords: 0,  maxCords: 50 },
     { id: '0-100',  label: '0–100 cuerdas',         minCords: 0,  maxCords: 100 },
@@ -499,6 +572,7 @@
                 <option value="exponential" ${activeMode === 'exponential' ? 'selected' : ''}>📈 Fórmula Exponencial + ANOVA η² (Original)</option>
               </select>
               <button id="btn-rerun-mc" class="primary" title="Recalcular 1,000 permutaciones Monte Carlo en vivo">↻ Validar 1,000 MC</button>
+              <button id="btn-print-dossier" title="Generar Dossier Científico imprimible en PDF para el jurado">📄 Dossier PDF</button>
               <button id="btn-export-mc" title="Descargar reporte auditable completo con las 1,000 permutaciones">Exportar CSV</button>
             </div>
           </div>
@@ -1038,6 +1112,14 @@
         btnExportMc.onclick = () => {
           exportMonteCarloCSV(r);
           if (callbacks.onToast) callbacks.onToast('Exportada auditoría completa de 174 quipus × 1,000 Monte Carlo.');
+        };
+      }
+      const btnDossier = container.querySelector('#btn-print-dossier');
+      if (btnDossier) {
+        btnDossier.onclick = () => {
+          const cs = computeCorpusShuffleStats(r.all, corpusRule);
+          const ok = openPrintableDossier(r, mInfo.label, cs, CORPUS_RULE_LABELS[corpusRule] || '');
+          if (!ok && callbacks.onToast) callbacks.onToast('Permite ventanas emergentes para abrir el Dossier PDF.');
         };
       }
       container.querySelectorAll('.band-pill').forEach(btn => {

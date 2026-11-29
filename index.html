@@ -76,6 +76,7 @@
   </div>
   <div class="header-actions">
     <input type="file" id="file-input" accept=".csv,.scv,.svc,.tsv,.txt" class="hidden">
+    <button id="btn-jury-demo" class="btn-jury-demo" title="Abrir guía interactiva de 4 pasos para presentar al jurado">🎬 Demo Jurado</button>
     <button id="btn-replay-intro" title="Reproducir animación inicial del Quipukamayoc">↻ Intro</button>
     <button id="btn-load-huanuco" title="Cargar el modelo etnohistórico de Huánuco (28 cuerdas, con subsidiarias 3.1 y 4.1)">Modelo Huánuco (QU10001)</button>
     <button id="btn-load-corpus" title="Cargar el corpus completo del Hackatón (582 quipus, 37,526 cuerdas)">Corpus 582 Quipus</button>
@@ -107,6 +108,7 @@
         <input type="text" id="code-search-input" list="code-datalist" placeholder="QU0001, KH0002, AS001, as1_as9:cord:3059018 ...">
         <datalist id="code-datalist"></datalist>
         <button type="submit" class="primary">Buscar</button>
+        <button type="button" id="btn-toggle-filters" title="Mostrar u ocultar filtros avanzados del corpus">⚙ Filtros</button>
         <span class="code-search-hint">Atajo: tecla <kbd>/</kbd></span>
         <span id="code-search-status" class="query-status"></span>
       </form>
@@ -115,8 +117,8 @@
     <!-- KPIs en tiempo real -->
     <section class="kpis" id="kpis"></section>
 
-    <!-- Filtros globales -->
-    <section class="panel">
+    <!-- Filtros globales (colapsados por defecto en el Visor 3D para exhibir el khipu en primera pantalla) -->
+    <section id="filters-panel" class="panel hidden">
       <div class="filters-grid">
         <div class="field grow">
           <label for="f-search">Búsqueda rápida (cualquier columna)</label>
@@ -358,6 +360,21 @@
     <div id="drawer-body" class="kv-list"></div>
   </aside>
 </div>
+
+<!-- Barra flotante guiada para presentación en vivo ante el jurado (4 actos) -->
+<aside id="jury-demo-dock" class="jury-demo-dock hidden" aria-label="Guía de demostración del jurado">
+  <div class="jury-dock-head">
+    <strong>🎬 Demo del Jurado · 4 Actos</strong>
+    <button type="button" id="btn-jury-close" class="jury-close-btn" title="Ocultar barra de demo">✕</button>
+  </div>
+  <div class="jury-dock-steps">
+    <button type="button" class="jury-step-btn" data-act="1"><span>1</span> Punto I · Buscador + NULL</button>
+    <button type="button" class="jury-step-btn" data-act="2"><span>2</span> Punto II · Top 5 y #5 vs #6</button>
+    <button type="button" class="jury-step-btn" data-act="3"><span>3</span> Punto III · 1,000 Mezclas</button>
+    <button type="button" class="jury-step-btn" data-act="4"><span>4</span> Bonus · Escáner Museo CV</button>
+  </div>
+  <div id="jury-demo-cue" class="jury-dock-cue">Elige un acto para guiar al jurado sin perder tiempo en vivo.</div>
+</aside>
 
 <div id="toast" class="toast hidden"></div>
 

@@ -843,11 +843,33 @@
   }
 
   // ================== NAVEGACIÓN DE PESTAÑAS ==================
+  let filtersManualOpen = false;
+  const filtersPanelEl = $('filters-panel');
+  const btnToggleFilters = $('btn-toggle-filters');
+
+  function syncFiltersVisibility() {
+    if (!filtersPanelEl) return;
+    const show = filtersManualOpen || state.activeTab === 'table';
+    filtersPanelEl.classList.toggle('hidden', !show);
+    if (btnToggleFilters) {
+      btnToggleFilters.classList.toggle('active', show);
+      btnToggleFilters.textContent = show ? '⚙ Ocultar filtros' : '⚙ Filtros';
+    }
+  }
+
+  if (btnToggleFilters) {
+    btnToggleFilters.onclick = () => {
+      filtersManualOpen = !filtersManualOpen;
+      syncFiltersVisibility();
+    };
+  }
+
   function switchTab(tab) {
     state.activeTab = tab;
     document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
     ['quipu', 'match', 'vision', 'table', 'stats', 'query'].forEach(t => $(`view-${t}`).classList.toggle('hidden', t !== tab));
     $('btn-cols-toggle').classList.toggle('hidden', tab !== 'table');
+    syncFiltersVisibility();
     renderActiveView();
   }
 
@@ -1191,4 +1213,100 @@
   });
   const btnLockApp = $('btn-lock-app');
   if (btnLockApp && authGate) btnLockApp.onclick = () => authGate.lock();
+
+  // ================== MODO DEMO DEL JURADO (4 ACTOS GUIADOS) ==================
+  const juryDock = $('jury-demo-dock');
+  const juryCue = $('jury-demo-cue');
+  const btnJuryDemo = $('btn-jury-demo');
+  const btnJuryClose = $('btn-jury-close');
+
+  const JURY_CUES = {
+    1: 'Acto 1 (Punto I): QU0507 (#1) en Rayos X vs Huánuco · observa los grupos que coinciden y la cuerda NULL señalada en la barra de diagnóstico.',
+    2: 'Acto 2 (Punto II): Ranking Top 5 y Duelo #5 QU0479 (69.62) vs #6 QU0467 (69.09) · +6.38 pts en Estructura Física (6 vs 8 subgrupos) definieron el orden.',
+    3: 'Acto 3 (Punto III): Animando 1,000 mezclas Monte Carlo en vivo (p=0.005) + gráfico global de coincidencias Orden Original vs Mezclado.',
+    4: 'Acto 4 (Bonus WOW): Motor CV v3 valida la foto real de museo de Huánuco en <100 ms (99% confianza, Auto-ROI, 24 cuerdas y 54 nodos).'
+  };
+
+  function pulseElement(el) {
+    if (!el) return;
+    el.classList.remove('demo-pulse');
+    void el.offsetWidth;
+    el.classList.add('demo-pulse');
+  }
+
+  async function runJuryAct(act) {
+    if (juryDock) {
+      juryDock.querySelectorAll('.jury-step-btn').forEach(b => b.classList.toggle('active', Number(b.dataset.act) === act));
+    }
+    if (juryCue && JURY_CUES[act]) juryCue.textContent = JURY_CUES[act];
+
+    // Asegurar corpus cargado para Actos 1, 2 y 3
+    if (act <= 3 && state.schema !== 'corpus') {
+      await loadServerDataset('data/quipus_hackathon.csv', 'quipus_hackathon.csv');
+    }
+
+    if (act === 1) {
+      if (state.quMap.has('QU0507')) els.quipuSelect.value = 'QU0507';
+      state.quipuWindowStart = 0;
+      state.highlightRowIdx = null;
+      if (els.quipuXrayToggle) {
+        els.quipuXrayToggle.checked = true;
+        khipuEngine.setOptions({ xrayMode: true });
+      }
+      setCompareMode(true);
+      switchTab('quipu');
+      setTimeout(() => {
+        const audit = $('quipu-huanuco-audit');
+        if (audit) { audit.scrollIntoView({ behavior: 'smooth', block: 'center' }); pulseElement(audit); }
+      }, 120);
+    } else if (act === 2) {
+      switchTab('match');
+      setTimeout(() => {
+        const duel = $('duel-5-6');
+        if (duel) { duel.scrollIntoView({ behavior: 'smooth', block: 'center' }); pulseElement(duel); }
+      }, 150);
+    } else if (act === 3) {
+      switchTab('match');
+      setTimeout(() => {
+        const lab = $('mc-lab');
+        const sel = $('mc-qu-select');
+        if (sel && [...sel.options].some(o => o.value === 'QU0507') && sel.value !== 'QU0507') {
+          sel.value = 'QU0507';
+          sel.dispatchEvent(new Event('change'));
+        }
+        setTimeout(() => {
+          const labEl = $('mc-lab');
+          if (labEl) { labEl.scrollIntoView({ behavior: 'smooth', block: 'start' }); pulseElement(labEl); }
+          const animBtn = $('btn-animate-mc');
+          if (animBtn) animBtn.click();
+        }, 120);
+      }, 120);
+    } else if (act === 4) {
+      switchTab('vision');
+      setTimeout(() => {
+        visionView.runMuseumDemo(state);
+        const vEl = $('view-vision');
+        if (vEl) vEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 80);
+    }
+  }
+
+  if (btnJuryDemo && juryDock) {
+    btnJuryDemo.onclick = () => {
+      const opening = juryDock.classList.contains('hidden');
+      juryDock.classList.toggle('hidden', !opening);
+      btnJuryDemo.classList.toggle('active', opening);
+    };
+  }
+  if (btnJuryClose && juryDock) {
+    btnJuryClose.onclick = () => {
+      juryDock.classList.add('hidden');
+      if (btnJuryDemo) btnJuryDemo.classList.remove('active');
+    };
+  }
+  if (juryDock) {
+    juryDock.querySelectorAll('.jury-step-btn').forEach(btn => {
+      btn.onclick = () => runJuryAct(Number(btn.dataset.act));
+    });
+  }
 })();
