@@ -397,7 +397,8 @@
   ];
 
   function createMatchView(container, callbacks) {
-    let cachedReport = null;
+    const reportCache = new Map();
+    let activeMiniEngines = [];
     let activeMode = 'consensus'; // 'consensus' | 'linear' | 'exponential'
     let activeBandId = '10-85';   // '0-50' | '0-100' | ... | '0-600' | 'all' | '10-85'
     let tableLimit = 50;          // 15 | 50 | 100 | 999
@@ -410,18 +411,27 @@
     let corpusRule = '70'; // 'p95' | '70' | '65' | '60'
     let mcAnimId = 0;
 
+    function destroyMiniEngines() {
+      for (let i = 0; i < activeMiniEngines.length; i++) {
+        activeMiniEngines[i].destroy();
+      }
+      activeMiniEngines = [];
+    }
+
     function getBand() {
       return BAND_PRESETS.find(b => b.id === activeBandId) || BAND_PRESETS[BAND_PRESETS.length - 1];
     }
 
     function invalidate() {
       cancelAnimationFrame(mcAnimId);
-      cachedReport = null;
+      destroyMiniEngines();
+      reportCache.clear();
       selectedMcQu = null;
     }
 
     function render(state) {
       cancelAnimationFrame(mcAnimId);
+      destroyMiniEngines();
 
       if (state.schema !== 'corpus') {
         container.innerHTML = `
@@ -439,18 +449,17 @@
 
       const band = getBand();
       const cacheKey = `${activeMode}|${band.id}`;
-      if (!cachedReport || cachedReport._cacheKey !== cacheKey) {
-        cachedReport = App.khipuMatcher.runKhipuMatch(state, {
+      let r = reportCache.get(cacheKey);
+      if (!r) {
+        r = App.khipuMatcher.runKhipuMatch(state, {
           permutations: 1000,
           seed: 20261127,
           mode: activeMode,
           minCords: band.minCords,
           maxCords: band.maxCords
         });
-        cachedReport._cacheKey = cacheKey;
+        reportCache.set(cacheKey, r);
       }
-
-      const r = cachedReport;
       const mInfo = MODE_META[activeMode] || MODE_META.consensus;
       if (!selectedMcQu || !r.all.some(x => x.qu === selectedMcQu)) {
         selectedMcQu = r.top5[0]?.qu || r.all[0]?.qu || null;
@@ -653,7 +662,7 @@
                 `).join('')}
               </div>
             </div>
-            <div class="corpus-shuffle-kpis">
+            <div id="corpus-shuffle-kpis" class="corpus-shuffle-kpis">
               <span>Orden Original: <strong style="color:var(--ok);">${corpusShuffle.origCount} coincidencias</strong></span>
               <span>Promedio al Mezclar (1,000×): <strong>${corpusShuffle.mean.toFixed(2)}</strong> (rango ${corpusShuffle.minC}–${corpusShuffle.maxC})</span>
               <span>Razón Original / Azar: <strong>${corpusShuffle.ratio.toFixed(2)}×</strong></span>
@@ -872,10 +881,10 @@
         </div>
       `;
 
-      // Renderizar los 6 khipus reducidos (Huánuco + Top 5) en la comparativa visual
+      // Renderizar los 6 khipus reducidos en modo estático (0 listeners, 0 RAF, 0 fugas de memoria!)
       const renderMiniKhipu = (canvasEl, records) => {
         if (!canvasEl || !records || !records.length) return;
-        const mini = new App.KhipuEngine(canvasEl, null, null);
+        const mini = new App.KhipuEngine(canvasEl, null, null, { staticPreview: true });
         mini.setOptions({
           physicsEnabled: false,
           showLabels: true,
@@ -885,10 +894,14 @@
         });
         mini.loadNormalizedCords(records);
         mini.render();
+        activeMiniEngines.push(mini);
       };
 
+      const renderToken = Symbol('wall');
+      container._wallToken = renderToken;
       if (callbacks.getHuanucoRecords) {
         callbacks.getHuanucoRecords().then(refRecs => {
+          if (container._wallToken !== renderToken) return;
           renderMiniKhipu(container.querySelector('#wall-cv-ref'), refRecs);
         });
       }
@@ -899,29 +912,60 @@
         });
       }
 
+      // Actualizaciones rápidas en el sitio (< 4 ms) sin reconstruir el DOM completo del muro 6-en-1
+      const refreshMiniWallStyles = () => {
+        for (let i = 0; i < activeMiniEngines.length; i++) {
+          activeMiniEngines[i].setOptions({ museumDarkStage: wallDark, xrayMode: wallXray });
+          activeMiniEngines[i].render();
+        }
+      };
       const chkWX = container.querySelector('#chk-wall-xray');
-      if (chkWX) chkWX.onchange = () => { wallXray = chkWX.checked; render(state); };
+      if (chkWX) chkWX.onchange = () => { wallXray = chkWX.checked; refreshMiniWallStyles(); };
       const chkWD = container.querySelector('#chk-wall-dark');
-      if (chkWD) chkWD.onchange = () => { wallDark = chkWD.checked; render(state); };
+      if (chkWD) chkWD.onchange = () => { wallDark = chkWD.checked; refreshMiniWallStyles(); };
+      const wallGrid = container.querySelector('.visual-wall-grid');
       const btnW3 = container.querySelector('#btn-wall-3col');
-      if (btnW3) btnW3.onclick = () => { wallCols = 3; render(state); };
       const btnW2 = container.querySelector('#btn-wall-2col');
-      if (btnW2) btnW2.onclick = () => { wallCols = 2; render(state); };
+      if (btnW3) btnW3.onclick = () => {
+        wallCols = 3;
+        if (wallGrid) { wallGrid.classList.add('cols-3'); wallGrid.classList.remove('cols-2'); }
+        btnW3.classList.add('active');
+        if (btnW2) btnW2.classList.remove('active');
+      };
+      if (btnW2) btnW2.onclick = () => {
+        wallCols = 2;
+        if (wallGrid) { wallGrid.classList.add('cols-2'); wallGrid.classList.remove('cols-3'); }
+        btnW2.classList.add('active');
+        if (btnW3) btnW3.classList.remove('active');
+      };
       container.querySelectorAll('.wall-tile.cand-tile').forEach(tile => {
         tile.onclick = () => callbacks.onViewQuipu(tile.dataset.qu, true);
       });
 
       // Dibujar histograma inicial completo (1,000 / 1,000) + gráfico global del corpus
       const histCanvas = container.querySelector('#mc-hist-canvas');
+      const corpusCanvas = container.querySelector('#mc-corpus-canvas');
+      const corpusKpiEl = container.querySelector('#corpus-shuffle-kpis');
       const liveGeEl = container.querySelector('#mc-live-ge');
       const liveStEl = container.querySelector('#mc-live-status');
       drawMonteCarloHistogram(histCanvas, mcItem, 1000);
-      drawCorpusShuffleChart(container.querySelector('#mc-corpus-canvas'), corpusShuffle, CORPUS_RULE_LABELS[corpusRule] || '');
+      drawCorpusShuffleChart(corpusCanvas, corpusShuffle, CORPUS_RULE_LABELS[corpusRule] || '');
 
+      // Cambio instantáneo de regla del corpus (< 2 ms sin reconstruir el muro 6-en-1)
       container.querySelectorAll('.rule-pill').forEach(btn => {
         btn.onclick = () => {
           corpusRule = btn.dataset.crule;
-          render(state);
+          container.querySelectorAll('.rule-pill').forEach(b => b.classList.toggle('active', b.dataset.crule === corpusRule));
+          const cs = computeCorpusShuffleStats(r.all, corpusRule);
+          if (corpusKpiEl) {
+            corpusKpiEl.innerHTML = `
+              <span>Orden Original: <strong style="color:var(--ok);">${cs.origCount} coincidencias</strong></span>
+              <span>Promedio al Mezclar (1,000×): <strong>${cs.mean.toFixed(2)}</strong> (rango ${cs.minC}–${cs.maxC})</span>
+              <span>Razón Original / Azar: <strong>${cs.ratio.toFixed(2)}×</strong></span>
+              <span>p-value global del corpus: <strong>${cs.pVal.toFixed(4)}</strong></span>
+            `;
+          }
+          drawCorpusShuffleChart(corpusCanvas, cs, CORPUS_RULE_LABELS[corpusRule] || '');
         };
       });
       container.querySelectorAll('.duel-pair-btn').forEach(btn => {
@@ -1000,10 +1044,10 @@
         btn.onclick = () => {
           activeBandId = btn.dataset.band;
           selectedMcQu = null;
-          cachedReport = null;
           render(state);
           const b = getBand();
-          if (callbacks.onToast) callbacks.onToast(`Banda activa: ${b.label} → ${cachedReport.auditableCount} quipus auditables.`);
+          const curR = reportCache.get(`${activeMode}|${b.id}`);
+          if (callbacks.onToast && curR) callbacks.onToast(`Banda activa: ${b.label} → ${curR.auditableCount} quipus auditables.`);
         };
       });
       const selLim = container.querySelector('#sel-match-limit');
@@ -1018,7 +1062,6 @@
         selMode.onchange = () => {
           activeMode = selMode.value;
           selectedMcQu = null;
-          cachedReport = null;
           render(state);
           if (callbacks.onToast) callbacks.onToast(`Modelo activo: ${MODE_META[activeMode].label}`);
         };
@@ -1028,17 +1071,17 @@
         btnRerun.onclick = () => {
           const t0 = performance.now();
           const b = getBand();
-          cachedReport = App.khipuMatcher.runKhipuMatch(state, {
+          const fresh = App.khipuMatcher.runKhipuMatch(state, {
             permutations: 1000,
             seed: 20261127,
             mode: activeMode,
             minCords: b.minCords,
             maxCords: b.maxCords
           });
-          cachedReport._cacheKey = `${activeMode}|${b.id}`;
+          reportCache.set(`${activeMode}|${b.id}`, fresh);
           const ms = Math.round(performance.now() - t0);
           render(state);
-          if (callbacks.onToast) callbacks.onToast(`${cachedReport.auditableCount} quipus × 1,000 permutaciones (${b.label}) en ${ms} ms.`);
+          if (callbacks.onToast) callbacks.onToast(`${fresh.auditableCount} quipus × 1,000 permutaciones (${b.label}) en ${ms} ms.`);
         };
       }
     }

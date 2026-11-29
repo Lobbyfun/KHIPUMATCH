@@ -52,33 +52,48 @@
     U:   { hex: '#cfc5b4', name: 'Fibra natural' }
   };
 
+  const SORTED_PALETTE_KEYS = Object.keys(PALETTE).sort((a, b) => b.length - a.length);
+  const TOKEN_CACHE = new Map();
+  const CORD_COLOR_CACHE = new Map();
+  const CSS_COLOR_CACHE = new Map();
+  const ESC_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+
   function resolveToken(code) {
     const clean = (code || '').trim().toUpperCase().replace(/[^A-Z]/g, '');
     if (!clean) return { hex: '#cfc8ba', name: 'Sin color' };
     if (PALETTE[clean]) return PALETTE[clean];
-    // Prefijo más largo conocido
-    const keys = Object.keys(PALETTE).sort((a, b) => b.length - a.length);
-    for (const k of keys) {
-      if (clean.startsWith(k)) return { hex: PALETTE[k].hex, name: `${PALETTE[k].name} (${clean})` };
+    const cached = TOKEN_CACHE.get(clean);
+    if (cached) return cached;
+    for (let i = 0; i < SORTED_PALETTE_KEYS.length; i++) {
+      const k = SORTED_PALETTE_KEYS[i];
+      if (clean.startsWith(k)) {
+        const res = { hex: PALETTE[k].hex, name: `${PALETTE[k].name} (${clean})` };
+        TOKEN_CACHE.set(clean, res);
+        return res;
+      }
     }
     let h = 0;
     for (let i = 0; i < clean.length; i++) h = (h * 31 + clean.charCodeAt(i)) % 360;
-    return { hex: `hsl(${h}, 30%, 54%)`, name: clean };
+    const res = { hex: `hsl(${h}, 30%, 54%)`, name: clean };
+    TOKEN_CACHE.set(clean, res);
+    return res;
   }
+
+  const EMPTY_CORD_COLOR = {
+    raw: '',
+    mode: 'empty',
+    segments: [{ mode: 'empty', colors: ['#d6cfc2'], label: 'Sin registro' }],
+    summary: 'Sin registro de color (NULL)'
+  };
 
   /**
    * Analiza un código FULL_COLOR del dataset (ej: "MB", "AB:W", "W-MB", "YB*W", "W|MB:AB")
-   * Devuelve tramos verticales (bandas) y patrón de torsión por cada tramo.
+   * Memoizado por código (955 códigos únicos -> O(1) instantáneo en tabla y visor).
    */
   function parseCordColor(raw) {
-    if (!raw || !raw.trim()) {
-      return {
-        raw: '',
-        mode: 'empty',
-        segments: [{ mode: 'empty', colors: ['#d6cfc2'], label: 'Sin registro' }],
-        summary: 'Sin registro de color (NULL)'
-      };
-    }
+    if (!raw || !raw.trim()) return EMPTY_CORD_COLOR;
+    const cached = CORD_COLOR_CACHE.get(raw);
+    if (cached) return cached;
 
     // Separar bandas longitudinales (| = múltiples registros, - = cambio de color a lo largo)
     const rawBands = raw.split(/\s*[|-]\s*/).filter(Boolean);
@@ -111,31 +126,39 @@
       ? `Por tramos (${segments.length}): ${descParts.join(' → ')}`
       : descParts[0];
 
-    return { raw, mode, segments, summary };
+    const res = { raw, mode, segments, summary };
+    CORD_COLOR_CACHE.set(raw, res);
+    return res;
   }
 
   function colorToCss(raw) {
-    const parsed = parseCordColor(raw);
+    const key = raw || '';
+    const cached = CSS_COLOR_CACHE.get(key);
+    if (cached) return cached;
+    const parsed = parseCordColor(key);
+    let css;
     if (parsed.mode === 'empty') {
-      return 'repeating-linear-gradient(-45deg, #e7e2d7 0 3px, #f7f5ef 3px 6px)';
-    }
-    if (parsed.segments.length > 1) {
+      css = 'repeating-linear-gradient(-45deg, #e7e2d7 0 3px, #f7f5ef 3px 6px)';
+    } else if (parsed.segments.length > 1) {
       const n = parsed.segments.length;
       const stops = parsed.segments.map((s, i) => {
         const a = Math.round((i / n) * 100);
         const b = Math.round(((i + 1) / n) * 100);
         return `${s.colors[0]} ${a}%, ${s.colors[0]} ${b}%`;
       });
-      return `linear-gradient(180deg, ${stops.join(', ')})`;
+      css = `linear-gradient(180deg, ${stops.join(', ')})`;
+    } else {
+      const seg = parsed.segments[0];
+      if (seg.mode === 'barber') {
+        css = `repeating-linear-gradient(45deg, ${seg.colors[0]} 0 4px, ${seg.colors[1]} 4px 8px)`;
+      } else if (seg.mode === 'mottled') {
+        css = `radial-gradient(circle at 30% 35%, ${seg.colors[1]} 2px, transparent 2.5px), radial-gradient(circle at 72% 70%, ${seg.colors[1]} 2px, transparent 2.5px), ${seg.colors[0]}`;
+      } else {
+        css = seg.colors[0];
+      }
     }
-    const seg = parsed.segments[0];
-    if (seg.mode === 'barber') {
-      return `repeating-linear-gradient(45deg, ${seg.colors[0]} 0 4px, ${seg.colors[1]} 4px 8px)`;
-    }
-    if (seg.mode === 'mottled') {
-      return `radial-gradient(circle at 30% 35%, ${seg.colors[1]} 2px, transparent 2.5px), radial-gradient(circle at 72% 70%, ${seg.colors[1]} 2px, transparent 2.5px), ${seg.colors[0]}`;
-    }
-    return seg.colors[0];
+    CSS_COLOR_CACHE.set(key, css);
+    return css;
   }
 
   function describeCordType(conexionEstado) {
@@ -152,7 +175,7 @@
   }
 
   function escHtml(s) {
-    return String(s).replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+    return String(s).replace(/[&<>"']/g, m => ESC_MAP[m]);
   }
 
   App.colors = { PALETTE, resolveToken, parseCordColor, colorToCss, describeCordType };

@@ -80,11 +80,12 @@
   }
 
   class KhipuEngine {
-    constructor(canvas, tooltipEl, onSelectRow) {
+    constructor(canvas, tooltipEl, onSelectRow, opts = {}) {
       this.canvas = canvas;
       this.ctx = canvas.getContext('2d', { alpha: false });
       this.tooltipEl = tooltipEl;
       this.onSelectRow = onSelectRow;
+      this.staticPreview = !!opts.staticPreview;
 
       this.W = 960;
       this.H = 580;
@@ -100,7 +101,7 @@
       this.minCm = 15;
       this.maxCm = 50;
 
-      this.physicsEnabled = true;
+      this.physicsEnabled = !this.staticPreview;
       this.showLabels = true;
       this.showBands = true;
       this.xrayMode = false;
@@ -125,9 +126,14 @@
       this.visible = true;
       this.rafId = 0;
       this.lastTime = performance.now();
+      this._onWinInvalidate = null;
+      this._visObserver = null;
+      this._destroyed = false;
 
-      this._bindEvents();
-      this._observeVisibility();
+      if (!this.staticPreview) {
+        this._bindEvents();
+        this._observeVisibility();
+      }
     }
 
     setOptions({ physicsEnabled, showLabels, showBands, museumDarkStage, xrayMode }) {
@@ -164,6 +170,7 @@
     }
 
     _wake() {
+      if (this._destroyed || this.staticPreview) return;
       this.dirty = true;
       this._startLoop();
     }
@@ -225,8 +232,8 @@
       this.W = Math.max(820, (xs[xs.length - 1] || padX) + padX + 30);
       this.H = 580;
 
-      // Cap a 1.75 DPR para nitidez Retina manteniendo 120 FPS incluso en pantallas 4K
-      this.dpr = Math.min(window.devicePixelRatio || 1, 1.75);
+      // Cap a 1.75 DPR (1.25 en miniaturas estáticas) para nitidez Retina con mínima VRAM
+      this.dpr = Math.min(window.devicePixelRatio || 1, this.staticPreview ? 1.25 : 1.75);
       this.canvas.style.width = `${this.W}px`;
       this.canvas.style.height = `${this.H}px`;
       this.canvas.width = Math.round(this.W * this.dpr);
@@ -469,6 +476,7 @@
       const cv = this.canvas;
       const PHYS = App.khipuPhysics.PHYS;
       const invalidateRect = () => { this._cachedRect = null; };
+      this._onWinInvalidate = invalidateRect;
       window.addEventListener('resize', invalidateRect, { passive: true });
       window.addEventListener('scroll', invalidateRect, { passive: true });
       if (cv.parentElement) cv.parentElement.addEventListener('scroll', invalidateRect, { passive: true });
@@ -637,6 +645,35 @@
         if (this.visible) this._wake();
       }, { rootMargin: '100px' });
       obs.observe(this.canvas);
+      this._visObserver = obs;
+    }
+
+    // Libera timers, listeners, observers y cachés offscreen para evitar fugas de memoria
+    destroy() {
+      this._destroyed = true;
+      if (this.rafId) {
+        cancelAnimationFrame(this.rafId);
+        this.rafId = 0;
+      }
+      if (this._visObserver) {
+        this._visObserver.disconnect();
+        this._visObserver = null;
+      }
+      if (this._onWinInvalidate) {
+        window.removeEventListener('resize', this._onWinInvalidate);
+        window.removeEventListener('scroll', this._onWinInvalidate);
+        if (this.canvas && this.canvas.parentElement) {
+          this.canvas.parentElement.removeEventListener('scroll', this._onWinInvalidate);
+        }
+        this._onWinInvalidate = null;
+      }
+      if (this._bgCache) { this._bgCache.width = 0; this._bgCache.height = 0; this._bgCache = null; }
+      if (this._barCache) { this._barCache.width = 0; this._barCache.height = 0; this._barCache = null; }
+      for (let i = 0; i < this.cords.length; i++) {
+        const sp = this.cords[i]._restSprite;
+        if (sp) { sp.width = 0; sp.height = 0; this.cords[i]._restSprite = null; }
+      }
+      this.cords = [];
     }
   }
 
